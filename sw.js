@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arslanoglu-egitim-v3';
+const CACHE_NAME = 'arslanoglu-egitim-v4';
 const ASSETS = [
   './',
   './index.html',
@@ -44,7 +44,7 @@ self.addEventListener('activate', (event) => {
 self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   // Never intercept AI API calls
-  if (url.hostname.includes('googleapis.com') || url.hostname.includes('pollinations.ai') || url.pathname.includes('/api/')) return;
+  if (url.hostname.includes('googleapis.com') || url.hostname.includes('workers.dev') || url.hostname.includes('pollinations.ai') || url.pathname.includes('/api/')) return;
   if (event.request.method !== 'GET') return;
 
   event.respondWith(

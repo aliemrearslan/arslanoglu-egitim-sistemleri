@@ -3,7 +3,8 @@
 // ARSLANOĞLU YAZILIM & BİLİŞİM SİSTEMLERİ
 
 window.ArslanogluAI = (() => {
-  let lastProviderUsed = 'Otomatik Yapay Zeka Ağı';
+  const DEFAULT_PROXY_URL = 'https://arslanoglu-egitim-ai.emre46arslan.workers.dev';
+  let lastProviderUsed = 'Cloudflare AI + Çoklu Ağ';
   let serverStatusCache = null;
 
   function isStaticGithubPages() {
@@ -52,10 +53,15 @@ window.ArslanogluAI = (() => {
     return m ? { mimeType: m[1], data: m[2] } : null;
   }
 
-  async function fetchServerStatus() {
+  function getActiveProxyUrl() {
     const keys = getOptionalClientKeys();
-    const statusEndpoint = keys.proxyUrl
-      ? keys.proxyUrl.replace(/\/+$/, '') + '/status'
+    return (keys.proxyUrl || DEFAULT_PROXY_URL).replace(/\/+$/, '');
+  }
+
+  async function fetchServerStatus() {
+    const proxy = getActiveProxyUrl();
+    const statusEndpoint = proxy
+      ? proxy + '/status'
       : isStaticGithubPages()
         ? null
         : './api/ai/status';
@@ -310,14 +316,24 @@ window.ArslanogluAI = (() => {
 
   // Unified Automatic Failover Request
   async function requestAI({ prompt, images = [], expectJson = true, temperature = 0.5, onStatus }) {
-    if (onStatus) onStatus('Yapay zeka ağına bağlanılıyor (1. Gemini → 2. Claude → Ücretsiz AI)...');
+    if (onStatus) onStatus('ARSLANOĞLU Yapay Zeka Ağına bağlanılıyor (1. Gemini → 2. Claude → Ücretsiz Cloudflare AI)...');
 
     const keys = getOptionalClientKeys();
-    const apiEndpoint = keys.proxyUrl
-      ? keys.proxyUrl.replace(/\/+$/, '')
-      : isStaticGithubPages()
-        ? null
-        : './api/ai';
+    // If user entered personal keys locally, try them first; otherwise go straight to our live zero-key Cloudflare Worker!
+    const hasPersonalKey = Boolean(keys.gemini || keys.claude || keys.openrouter || keys.groq || keys.openai);
+    if (hasPersonalKey) {
+      try {
+        const direct = await directClientFallback({ prompt, images, expectJson, temperature, onStatus });
+        lastProviderUsed = direct.provider;
+        return {
+          data: expectJson ? parseJsonResponse(direct.text) : direct.text,
+          provider: lastProviderUsed,
+          attempts: direct.attempts || []
+        };
+      } catch (_) {}
+    }
+
+    const apiEndpoint = getActiveProxyUrl() || (isStaticGithubPages() ? null : './api/ai');
 
     if (apiEndpoint) {
       try {

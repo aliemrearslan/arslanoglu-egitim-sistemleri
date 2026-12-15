@@ -51,8 +51,9 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
       image: imgBytes,
       max_tokens: 3000
     });
-    const text = String(res?.response || res?.description || '').trim();
-    if (!text) throw new Error('Workers AI Vision boş yanıt döndürdü');
+    const rawVis = res?.response ?? res?.description ?? '';
+    const text = (typeof rawVis === 'string' ? rawVis : JSON.stringify(rawVis)).trim();
+    if (!text || text === '{}' || text === '""') throw new Error('Workers AI Vision boş yanıt döndürdü');
     return { text, provider: 'Cloudflare Workers AI (Llama 3.2 Vision — Ücretsiz)' };
   }
 
@@ -72,12 +73,9 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
         ],
         max_tokens: 3500
       });
-      const text = String(
-        res?.response ||
-        res?.choices?.[0]?.message?.content ||
-        ''
-      ).trim();
-      if (text) return { text, provider: m.name };
+      const rawVal = res?.response ?? res?.choices?.[0]?.message?.content ?? '';
+      const text = (typeof rawVal === 'string' ? rawVal : JSON.stringify(rawVal)).trim();
+      if (text && text !== '{}' && text !== '""') return { text, provider: m.name };
     } catch (e) {
       lastErr = e.message || String(e);
     }
