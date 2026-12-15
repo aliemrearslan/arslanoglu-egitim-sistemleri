@@ -1,4 +1,4 @@
-name = "arslanoglu-ai"
+name = "arslanoglu-egitim-ai"
 main = "worker/ai-proxy.js"
 compatibility_date = "2026-12-15"
 
