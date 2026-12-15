@@ -157,28 +157,34 @@ async function discoverGeminiModels(geminiKey) {
   if (Array.isArray(cachedGeminiModels) && cachedGeminiModels.length) {
     return cachedGeminiModels;
   }
-  const defaults = ['gemini-3.8-flash', 'gemini-3.1-pro', 'gemini-flash-latest', 'gemini-pro-latest'];
+  const defaults = ['gemini-flash-latest', 'gemini-pro-latest', 'gemini-3-flash-preview', 'gemini-2.5-pro'];
   try {
     const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=60', {
-      headers: { 'x-goog-api-key': geminiKey }
+      headers: { 'x-goog-api-key': geminiKey },
+      signal: AbortSignal.timeout(8000)
     });
     if (r.ok) {
       const d = await r.json();
       const live = (d.models || [])
         .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
         .map((m) => String(m.name || '').replace(/^models\//, ''))
-        .filter((name) => /^gemini-/i.test(name) && !/(embedding|imagen|veo|tts|audio|live|aqa|robotics|computer-use)/i.test(name));
+        .filter(
+          (name) =>
+            /^gemini-/i.test(name) &&
+            !/(embedding|imagen|veo|tts|audio|live|aqa|robotics|computer-use|deep-research|thinking|image-gen|gemma|learnlm|customtools)/i.test(name)
+        );
 
-      // Prefer newest flash & pro models (fast + accurate Vision & Turkish reasoning!)
+      // Prefer fast, reliable standard flash & pro models (skip slow reasoning/deep-research!)
       const score = (name) => {
         let s = 0;
+        if (/^gemini-flash-latest$/i.test(name)) return 999;
         const ver = name.match(/gemini-(\d+)(?:\.(\d+))?/i);
         if (ver) s += parseInt(ver[1], 10) * 100 + (ver[2] ? parseInt(ver[2], 10) * 10 : 0);
-        if (/flash/i.test(name) && !/lite/i.test(name)) s += 35;
+        if (/flash/i.test(name) && !/lite/i.test(name)) s += 45;
         else if (/pro/i.test(name)) s += 30;
-        else if (/lite/i.test(name)) s += 10;
+        else if (/lite/i.test(name)) s += 15;
         if (/latest/i.test(name)) s += 20;
-        if (/exp|preview/i.test(name)) s -= 5;
+        if (/exp|preview/i.test(name)) s -= 12;
         return s;
       };
       live.sort((a, b) => score(b) - score(a));
@@ -205,10 +211,12 @@ export default {
 
     const url = new URL(req.url);
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname.endsWith('/status'))) {
+      const gModels = geminiKey ? await discoverGeminiModels(geminiKey) : [];
       return jsonRes({
         ok: true,
         app: 'ARSLANOĞLU Eğitim Sistemleri AI Ağ Geçidi',
         mode: 'cloudflare-worker',
+        geminiModels: gModels,
         providers: [
           { id: 'gemini', name: 'Google Gemini', priority: 1, serverReady: Boolean(geminiKey), vision: true },
           { id: 'claude', name: 'Anthropic Claude', priority: 2, serverReady: Boolean(claudeKey), vision: true },
@@ -250,6 +258,7 @@ export default {
                 'Content-Type': 'application/json',
                 'x-goog-api-key': geminiKey
               },
+              signal: AbortSignal.timeout(22000),
               body: JSON.stringify({
                 contents: [{ role: 'user', parts }],
                 generationConfig: {
