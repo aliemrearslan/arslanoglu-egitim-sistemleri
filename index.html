@@ -320,9 +320,14 @@
               </div>
             </div>
 
-            <button class="btn btn-gold btn-block" id="btn-photo-extract">
-              🔍 Sayfalardaki Tüm Soruları Toplu Al &amp; Yeniden Tasarla
-            </button>
+            <div class="btn-row" style="margin-top:4px;">
+              <button class="btn btn-gold btn-block" id="btn-open-step-wizard">
+                🎯 Soru Soru Seçerek Tara &amp; Hafızaya Al (Kayıpsız — Önerilen)
+              </button>
+              <button class="btn btn-primary btn-block" id="btn-photo-extract">
+                ⚡ Sayfayı Otomatik Soru Soru Böl &amp; Tara
+              </button>
+            </div>
           </div>
         </div>
 
@@ -773,6 +778,70 @@
         </div>
       </div>
       <button class="btn btn-gold btn-block" id="btn-crop-confirm">➕ Kırpılan Görseli Soru Olarak Ekle</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SORU SORU AŞAMALI OKUMA & HAFIZAYA ALMA SİHİRBAZI ==================== -->
+  <div class="modal-backdrop" id="modal-step-scan">
+    <div class="modal-sheet" style="max-width:640px;">
+      <div class="modal-header">
+        <div>
+          <h3 style="margin:0;">🎯 Soru Soru Aşamalı Okuma</h3>
+          <div style="font-size:11.5px; color:var(--text-muted);" id="step-scan-sub">Sorunun etrafını çerçeveleyin → Oku → Hafızaya Al</div>
+        </div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <span class="pill gold" id="step-memory-pill">Hafızada: 0 Soru</span>
+          <button class="close-btn" data-close-modal="modal-step-scan">✕</button>
+        </div>
+      </div>
+
+      <div id="step-page-nav" style="display:none; align-items:center; justify-content:space-between; margin-bottom:8px;">
+        <button type="button" class="btn btn-outline btn-sm" id="btn-step-prev-page">◀ Önceki Sayfa</button>
+        <strong style="font-size:12.5px;" id="step-page-indicator">Sayfa 1 / 1</strong>
+        <button type="button" class="btn btn-outline btn-sm" id="btn-step-next-page">Sonraki Sayfa ▶</button>
+      </div>
+
+      <div class="cropper-stage" style="max-height:46dvh;">
+        <canvas id="step-crop-canvas"></canvas>
+      </div>
+
+      <div class="btn-row" style="margin-bottom:10px;">
+        <button type="button" class="btn btn-gold" id="btn-step-read-one">✨ Bu Soruyu Oku</button>
+        <button type="button" class="btn btn-outline" id="btn-step-add-visual">🖼️ Birebir Görsel Ekle</button>
+      </div>
+
+      <!-- Instant Preview & Confirm Box for the Current Scanned Question -->
+      <div id="step-draft-box" style="display:none; border:1.5px solid var(--gold); background:var(--gold-bg); border-radius:12px; padding:12px; margin-bottom:10px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+          <strong style="font-size:13.5px; color:var(--obsidian);">✅ Okunan Soru Önizlemesi (Gerekirse Düzenleyin)</strong>
+          <button type="button" class="btn btn-outline btn-sm" id="btn-step-discard-draft">Vazgeç</button>
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="step-d-passage">Üst Metin / 1-4 Maddeler / Puanlama Bilgisi</label>
+          <textarea id="step-d-passage" rows="3"></textarea>
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="step-d-stem">Soru Kökü</label>
+          <textarea id="step-d-stem" rows="2"></textarea>
+        </div>
+        <div class="form-grid stack-xs">
+          <div class="form-group"><label class="field-label" for="step-d-a">A)</label><input type="text" id="step-d-a"></div>
+          <div class="form-group"><label class="field-label" for="step-d-b">B)</label><input type="text" id="step-d-b"></div>
+          <div class="form-group"><label class="field-label" for="step-d-c">C)</label><input type="text" id="step-d-c"></div>
+          <div class="form-group"><label class="field-label" for="step-d-d">D)</label><input type="text" id="step-d-d"></div>
+          <div class="form-group full" id="step-d-e-wrap" style="display:none;"><label class="field-label" for="step-d-e">E)</label><input type="text" id="step-d-e"></div>
+        </div>
+        <button type="button" class="btn btn-success btn-block" id="btn-step-save-to-memory">
+          💾 Hafızaya Al &amp; Sıradaki Soruya Geç
+        </button>
+      </div>
+
+      <!-- Captured Questions Memory Queue -->
+      <div id="step-memory-list" style="max-height:120px; overflow-y:auto; margin-bottom:10px; font-size:12px;"></div>
+
+      <button type="button" class="btn btn-primary btn-block" id="btn-step-finish" disabled>
+        ✅ Hafızadaki Sorularla Çalışma Kağıdını Hazırla &amp; Cevap Anahtarını Oluştur
+      </button>
     </div>
   </div>
 

@@ -767,6 +767,120 @@ Yalnızca şu JSON formatında yanıt ver:
     return null;
   }
 
+  // ---------- Horizontal Whitespace Question-Band Segmenter (prevents vertical squash!) ----------
+  function segmentSliceIntoQuestionBands(sliceCanvas, colLabel) {
+    const sw = sliceCanvas.width;
+    const sh = sliceCanvas.height;
+    // If slice is already compact (aspect ratio <= 1.25), keep as a single ultra-sharp question block
+    if (sh <= sw * 1.25) {
+      return [{ dataUrl: sliceCanvas.toDataURL('image/jpeg', 0.92), label: colLabel }];
+    }
+
+    // Measure horizontal ink density per row on a fast analysis pass
+    const ctx = sliceCanvas.getContext('2d', { willReadFrequently: true });
+    const imgData = ctx.getImageData(0, 0, sw, sh).data;
+
+    // Sample paper baseline
+    let sumB = 0, cntB = 0;
+    for (let y = 0; y < sh; y += 6) {
+      for (let x = 0; x < sw; x += 6) {
+        const i = (y * sw + x) * 4;
+        const lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
+        if (lum > 180) { sumB += lum; cntB++; }
+      }
+    }
+    const paperLum = cntB > 20 ? sumB / cntB : 235;
+    const inkThresh = Math.max(115, paperLum - 46);
+
+    const rowInk = new Float32Array(sh);
+    for (let y = 0; y < sh; y++) {
+      let dark = 0;
+      for (let x = 4; x < sw - 4; x += 2) {
+        const i = (y * sw + x) * 4;
+        const lum = 0.299 * imgData[i] + 0.587 * imgData[i + 1] + 0.114 * imgData[i + 2];
+        if (lum < inkThresh) dark++;
+      }
+      rowInk[y] = dark / Math.max(1, (sw - 8) / 2);
+    }
+
+    // Detect clean whitespace gaps (consecutive rows with < 0.8% ink, min height >= 12px)
+    const gaps = [];
+    let gapStart = -1;
+    for (let y = 0; y < sh; y++) {
+      if (rowInk[y] < 0.008) {
+        if (gapStart === -1) gapStart = y;
+      } else {
+        if (gapStart !== -1 && y - gapStart >= 12) {
+          gaps.push({ mid: Math.round((gapStart + y) / 2), height: y - gapStart });
+        }
+        gapStart = -1;
+      }
+    }
+
+    // Target readable crop height ~ 0.95 * sw (roughly 1–2 questions max per crisp square tile!)
+    const targetH = Math.max(380, Math.round(sw * 1.05));
+    const minBandH = Math.max(220, Math.round(sw * 0.45));
+    const cuts = [0];
+    let lastCut = 0;
+
+    while (sh - lastCut > targetH * 1.18) {
+      const idealY = lastCut + targetH;
+      // Find the widest real whitespace gap within [lastCut + minBandH .. idealY + targetH*0.25]
+      const searchMin = lastCut + minBandH;
+      const searchMax = Math.min(sh - 120, Math.round(idealY + targetH * 0.25));
+      let bestGap = null;
+      let bestScore = -1;
+      for (const g of gaps) {
+        if (g.mid >= searchMin && g.mid <= searchMax) {
+          // Prefer taller gaps (true gaps between questions) near idealY
+          const distPenalty = Math.abs(g.mid - idealY) / targetH;
+          const score = g.height - distPenalty * 14;
+          if (score > bestScore) {
+            bestScore = score;
+            bestGap = g;
+          }
+        }
+      }
+
+      if (bestGap) {
+        cuts.push(bestGap.mid);
+        lastCut = bestGap.mid;
+      } else {
+        // Fallback: safe overlap cut if no wide gap found
+        cuts.push(idealY);
+        lastCut = idealY - Math.round(targetH * 0.12);
+      }
+    }
+    cuts.push(sh);
+
+    const bands = [];
+    for (let i = 0; i < cuts.length - 1; i++) {
+      const y0 = Math.max(0, cuts[i] - (i > 0 ? 14 : 0));
+      const y1 = Math.min(sh, cuts[i + 1] + (i < cuts.length - 2 ? 14 : 0));
+      const bh = y1 - y0;
+      if (bh < 80) continue;
+
+      // Skip blank header/footer strips with almost no ink
+      let bandInkSum = 0;
+      for (let y = y0; y < y1; y += 3) bandInkSum += rowInk[y];
+      if (bandInkSum / Math.max(1, bh / 3) < 0.008) continue;
+
+      const bc = document.createElement('canvas');
+      bc.width = sw;
+      bc.height = bh;
+      const bctx = bc.getContext('2d');
+      bctx.fillStyle = '#ffffff';
+      bctx.fillRect(0, 0, sw, bh);
+      bctx.drawImage(sliceCanvas, 0, y0, sw, bh, 0, 0, sw, bh);
+      bands.push({
+        dataUrl: bc.toDataURL('image/jpeg', 0.92),
+        label: `${colLabel} • Bölüm ${bands.length + 1}`
+      });
+    }
+
+    return bands.length ? bands : [{ dataUrl: sliceCanvas.toDataURL('image/jpeg', 0.92), label: colLabel }];
+  }
+
   function prepareVisionSlices(imageDataUrl, layoutMode = 'auto') {
     return new Promise((resolve) => {
       const img = new Image();
@@ -775,21 +889,21 @@ Yalnızca şu JSON formatında yanıt ver:
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
 
-        const renderSlice = (sx, sw, maxOutDim = 1550) => {
-          const ratio = Math.min(1, maxOutDim / Math.max(sw, ih));
+        const makeCanvasSlice = (sx, sw, maxW = 1200) => {
+          const ratio = Math.min(1, maxW / sw);
           const cw = Math.max(60, Math.round(sw * ratio));
           const ch = Math.max(60, Math.round(ih * ratio));
           const canvas = document.createElement('canvas');
           canvas.width = cw;
           canvas.height = ch;
-          const ctx = canvas.getContext('2d');
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, cw, ch);
           try {
             ctx.filter = 'contrast(1.16) brightness(1.03)';
           } catch (_) {}
           ctx.drawImage(img, sx, 0, sw, ih, 0, 0, cw, ch);
-          return canvas.toDataURL('image/jpeg', 0.91);
+          return canvas;
         };
 
         let splitRatio = null;
@@ -799,18 +913,22 @@ Yalnızca şu JSON formatında yanıt ver:
           splitRatio = detectTwoColumnGutter(img);
         }
 
+        const resultBands = [];
         if (splitRatio !== null) {
           const pad = 0.015;
           const leftW = Math.round(iw * Math.min(0.65, splitRatio + pad));
           const rightX = Math.round(iw * Math.max(0.35, splitRatio - pad));
           const rightW = iw - rightX;
-          resolve([
-            { dataUrl: renderSlice(0, leftW, 1550), label: 'Sol Sütun', xOffset: 0, xScale: leftW / iw },
-            { dataUrl: renderSlice(rightX, rightW, 1550), label: 'Sağ Sütun', xOffset: rightX / iw, xScale: rightW / iw }
-          ]);
+
+          const leftCanvas = makeCanvasSlice(0, leftW, 1100);
+          const rightCanvas = makeCanvasSlice(rightX, rightW, 1100);
+          resultBands.push(...segmentSliceIntoQuestionBands(leftCanvas, 'Sol Sütun'));
+          resultBands.push(...segmentSliceIntoQuestionBands(rightCanvas, 'Sağ Sütun'));
         } else {
-          resolve([{ dataUrl: renderSlice(0, iw, 1650), label: 'Tam Sayfa', xOffset: 0, xScale: 1 }]);
+          const fullCanvas = makeCanvasSlice(0, iw, 1300);
+          resultBands.push(...segmentSliceIntoQuestionBands(fullCanvas, 'Sayfa'));
         }
+        resolve(resultBands);
       };
       img.src = imageDataUrl;
     });
@@ -980,11 +1098,82 @@ Yalnızca geçerli JSON döndür:
     return parseTurkishMcqText(cleanRaw, optionCount);
   }
 
+  // ---------- Single-Question High-Precision Extractor (for Step-by-Step Interactive Wizard!) ----------
+  async function extractSingleQuestionFromCrop({ croppedDataUrl, sourcePageDataUrl, optionCount = 4, onStatus }) {
+    if (!croppedDataUrl) throw new Error('Önce soru alanını seçin.');
+
+    // Enhance crop contrast for maximum Turkish character sharpness
+    const enhancedUrl = await new Promise((resolve) => {
+      const img = new Image();
+      img.onerror = () => resolve(croppedDataUrl);
+      img.onload = () => {
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        const ratio = Math.min(1, 1300 / Math.max(iw, ih));
+        const c = document.createElement('canvas');
+        c.width = Math.max(40, Math.round(iw * ratio));
+        c.height = Math.max(40, Math.round(ih * ratio));
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        try { ctx.filter = 'contrast(1.16) brightness(1.03)'; } catch (_) {}
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        resolve(c.toDataURL('image/jpeg', 0.92));
+      };
+      img.src = croppedDataUrl;
+    });
+
+    if (onStatus) onStatus('1. Aşama: Seçili soru kelimesi kelimesine okunuyor...');
+    const verbatimPrompt = `Bu görüntüde YALNIZCA TEK BİR TÜRKÇE ÇOKTAN SEÇMELİ SORU bulunmaktadır.
+Görüntüdeki TÜM Türkçe yazıları yukarıdan aşağıya doğru, HİÇBİR SATIRI, 1-2-3-4 / I-II-III-IV MADDESİNİ, PARANTEZ İÇİ HARFİ ((D), (Y)), PUANLAMA KURALINI (+10, -5), TABLO BİLGİSİNİ VE EN ALTTAKİ KOYU YAZILI SORU CÜMLESİNİ ATLAMADAN KELİMESİ KELİMESİNE düz metin olarak yaz.
+Asla özetleme yapma, asla İngilizce kelime uydurma, sadece fotoğrafta gördüğün her kelimeyi ve şıkkı (A, B, C, D${optionCount === 5 ? ', E' : ''}) eksiksiz aktar.
+Soruda resim, grafik veya şekil varsa o kısma [GÖRSEL: kısa açıklama] notu ekle.`;
+
+    let rawTranscript = '';
+    let provider = '';
+    try {
+      const res = await requestAI({
+        prompt: verbatimPrompt,
+        images: [enhancedUrl],
+        expectJson: false,
+        temperature: 0.0,
+        onStatus
+      });
+      rawTranscript = String(res.data || '').trim();
+      provider = res.provider;
+    } catch (err) {
+      if (err.needsLocalOcrFallback) {
+        rawTranscript = await runLocalTurkishOcr(enhancedUrl, onStatus);
+        provider = 'Yerel Türkçe OCR';
+      } else {
+        throw err;
+      }
+    }
+
+    if (rawTranscript.length < 15) {
+      throw new Error('Seçilen alanda okunabilir soru metni bulunamadı. Çerçeveyi sorunun tamamını kapsayacak şekilde genişletin.');
+    }
+
+    if (onStatus) onStatus('2. Aşama: Soru kayıpsız olarak metin, soru kökü ve şıklara ayrılıyor...');
+    const structured = await structureVerbatimSliceText(rawTranscript, optionCount, onStatus);
+    if (!structured.length) {
+      throw new Error('Seçili alandan çoktan seçmeli soru ayrıştırılamadı. Şıkların (A-D) çerçeve içinde olduğundan emin olun.');
+    }
+
+    const q = {
+      ...structured[0],
+      sourcePageDataUrl: sourcePageDataUrl || croppedDataUrl,
+      rawTranscript
+    };
+    return { question: q, provider: provider || lastProviderUsed };
+  }
+
   async function extractBulkQuestionsFromPages({
     pages,
     optionCount = 4,
     includeAnswers = false,
     layoutMode = 'auto',
+    onQuestionReady,
     onStatus
   }) {
     if (!pages || !pages.length) {
@@ -998,6 +1187,7 @@ Yalnızca geçerli JSON döndür:
       const page = pages[i];
       const pageLabel = `Sayfa ${i + 1}/${pages.length}`;
       let pageQuestions = [];
+      const pageSeenKeys = new Set();
 
       // Fast path for digital PDFs with clean selectable text
       const digitalText = (page.text || '').trim();
@@ -1062,7 +1252,12 @@ KESİN KURALLAR:
             );
             structuredSlice.forEach((sq) => {
               sq.sourcePageDataUrl = page.imageDataUrl;
-              pageQuestions.push(sq);
+              const dupKey = (sq.stem || sq.passage || '').toLocaleLowerCase('tr-TR').replace(/\s+/g, '').slice(0, 65);
+              if (!dupKey || !pageSeenKeys.has(dupKey)) {
+                if (dupKey) pageSeenKeys.add(dupKey);
+                pageQuestions.push(sq);
+                if (onQuestionReady) onQuestionReady(sq, allExtracted.length + pageQuestions.length);
+              }
             });
           }
         }
@@ -1300,6 +1495,7 @@ Yalnızca şu JSON formatında yanıt ver:
     testConnection,
     generateQuestions,
     generateQuestionsFromTextbook,
+    extractSingleQuestionFromCrop,
     extractBulkQuestionsFromPages,
     extractQuestionsFromImages,
     generateAnswerKey,

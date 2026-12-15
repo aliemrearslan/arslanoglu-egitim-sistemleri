@@ -16,6 +16,9 @@
 
   let uploadedPages = []; // { imageDataUrl, text? }[]
   let cropTargetQuestionId = null; // When cropping a diagram/graph directly onto an existing extracted question
+  let stepScanPageIdx = 0;
+  let stepMemoryQuestions = []; // Questions captured step-by-step in #modal-step-scan
+  let stepCurrentDraft = null;
   let selectedBookId = null;
   let selectedBookFull = null;
   let manualImgDataUrl = '';
@@ -108,7 +111,7 @@
         (page, i) => `<div class="photo-thumb">
           <img src="${page.imageDataUrl}" alt="Sayfa ${i + 1}">
           <div class="photo-thumb-actions">
-            <button type="button" class="photo-thumb-btn" data-crop-idx="${i}">✂️ Kırp</button>
+            <button type="button" class="photo-thumb-btn" data-step-idx="${i}">🎯 Soru Soru</button>
             <button type="button" class="photo-thumb-btn del" data-del-photo="${i}">✕</button>
           </div>
         </div>`
@@ -902,11 +905,196 @@
       renderPhotoQueue();
     });
 
+    // ---------- Step-by-Step Interactive Question Scanner Wizard ----------
+    function renderStepMemory() {
+      $('#step-memory-pill').textContent = `Hafızada: ${stepMemoryQuestions.length} Soru`;
+      $('#btn-step-finish').disabled = stepMemoryQuestions.length === 0;
+      const listEl = $('#step-memory-list');
+      if (!stepMemoryQuestions.length) {
+        listEl.innerHTML = '<div style="color:var(--text-muted); text-align:center; padding:4px;">Henüz soru alınmadı. Yukarıda 1. soruyu çerçeveleyip "✨ Bu Soruyu Oku"ya dokunun.</div>';
+        return;
+      }
+      listEl.innerHTML = stepMemoryQuestions
+        .map((q, i) => {
+          const preview = (q.stem || q.passage || 'Görsel Soru').slice(0, 72);
+          return `<div style="display:flex; align-items:center; justify-content:space-between; gap:6px; padding:5px 8px; background:#f8fafc; border:1px solid var(--border); border-radius:7px; margin-bottom:4px;">
+            <span><strong>${i + 1}.</strong> ${escHtml(preview)}${preview.length >= 72 ? '...' : ''}</span>
+            <button type="button" class="mini-tool del" data-step-del="${i}" style="width:24px;height:24px;">✕</button>
+          </div>`;
+        })
+        .join('');
+    }
+
+    async function mountStepScanPage(idx) {
+      stepScanPageIdx = Math.max(0, Math.min(uploadedPages.length - 1, idx));
+      const nav = $('#step-page-nav');
+      if (uploadedPages.length > 1) {
+        nav.style.display = 'flex';
+        $('#step-page-indicator').textContent = `Sayfa ${stepScanPageIdx + 1} / ${uploadedPages.length}`;
+      } else {
+        nav.style.display = 'none';
+      }
+      $('#step-draft-box').style.display = 'none';
+      stepCurrentDraft = null;
+      await Cropper.mount($('#step-crop-canvas'), uploadedPages[stepScanPageIdx].imageDataUrl);
+    }
+
+    async function openStepScanWizard(startIdx = 0) {
+      if (!uploadedPages.length) {
+        showToast('Önce en az bir soru sayfası fotoğrafı veya PDF yükleyin.');
+        return;
+      }
+      stepMemoryQuestions = [];
+      stepCurrentDraft = null;
+      renderStepMemory();
+      openModal('modal-step-scan');
+      await mountStepScanPage(startIdx);
+    }
+
+    $('#btn-open-step-wizard').addEventListener('click', () => openStepScanWizard(0));
+    $('#btn-step-prev-page').addEventListener('click', () => mountStepScanPage(stepScanPageIdx - 1));
+    $('#btn-step-next-page').addEventListener('click', () => mountStepScanPage(stepScanPageIdx + 1));
+
+    $('#btn-step-read-one').addEventListener('click', async () => {
+      const croppedUrl = Cropper.getCroppedDataUrl();
+      if (!croppedUrl) return;
+      const optionCount = parseInt($('#photo-options').value, 10) || 4;
+      showLoading(`Soru ${stepMemoryQuestions.length + 1} okunuyor...`, 'Tek soru yüksek netlikte satır satır analiz ediliyor');
+      try {
+        const { question, provider } = await AI.extractSingleQuestionFromCrop({
+          croppedDataUrl: croppedUrl,
+          sourcePageDataUrl: uploadedPages[stepScanPageIdx]?.imageDataUrl || croppedUrl,
+          optionCount,
+          onStatus: (m) => { $('#loading-desc').textContent = m; }
+        });
+        stepCurrentDraft = question;
+        $('#step-d-passage').value = question.passage || '';
+        $('#step-d-stem').value = question.stem || '';
+        $('#step-d-a').value = question.options?.A || '';
+        $('#step-d-b').value = question.options?.B || '';
+        $('#step-d-c').value = question.options?.C || '';
+        $('#step-d-d').value = question.options?.D || '';
+        const hasE = optionCount === 5 || Boolean(question.options?.E);
+        $('#step-d-e-wrap').style.display = hasE ? 'block' : 'none';
+        $('#step-d-e').value = question.options?.E || '';
+        $('#step-draft-box').style.display = 'block';
+        renderStatusAndBadges();
+        showToast(`✅ Soru okundu (${provider}) — kontrol edip Hafızaya Al'a basın.`);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        hideLoading();
+      }
+    });
+
+    $('#btn-step-discard-draft').addEventListener('click', () => {
+      stepCurrentDraft = null;
+      $('#step-draft-box').style.display = 'none';
+    });
+
+    $('#btn-step-save-to-memory').addEventListener('click', () => {
+      const options = {
+        A: $('#step-d-a').value.trim(),
+        B: $('#step-d-b').value.trim(),
+        C: $('#step-d-c').value.trim(),
+        D: $('#step-d-d').value.trim()
+      };
+      const optE = $('#step-d-e').value.trim();
+      if (optE) options.E = optE;
+
+      stepMemoryQuestions.push({
+        ...(stepCurrentDraft || {}),
+        passage: $('#step-d-passage').value.trim(),
+        stem: $('#step-d-stem').value.trim(),
+        options,
+        sourcePageDataUrl: uploadedPages[stepScanPageIdx]?.imageDataUrl || ''
+      });
+      stepCurrentDraft = null;
+      $('#step-draft-box').style.display = 'none';
+      renderStepMemory();
+      showToast(`💾 ${stepMemoryQuestions.length}. soru hafızaya alındı! Şimdi sıradaki soruyu seçebilirsiniz.`);
+    });
+
+    $('#btn-step-add-visual').addEventListener('click', () => {
+      const croppedUrl = Cropper.getCroppedDataUrl();
+      if (!croppedUrl) return;
+      stepMemoryQuestions.push({
+        passage: '',
+        stem: '',
+        imageDataUrl: croppedUrl,
+        hasVisual: true,
+        sourcePageDataUrl: uploadedPages[stepScanPageIdx]?.imageDataUrl || '',
+        options: { A: '', B: '', C: '', D: '' },
+        answer: '',
+        solution: ''
+      });
+      renderStepMemory();
+      showToast(`🖼️ ${stepMemoryQuestions.length}. soru birebir görsel olarak hafızaya alındı!`);
+    });
+
+    $('#step-memory-list').addEventListener('click', (e) => {
+      const del = e.target.closest('[data-step-del]');
+      if (!del) return;
+      stepMemoryQuestions.splice(parseInt(del.dataset.stepDel, 10), 1);
+      renderStepMemory();
+    });
+
+    $('#btn-step-finish').addEventListener('click', async () => {
+      if (!stepMemoryQuestions.length) return;
+      const optionCount = parseInt($('#photo-options').value, 10) || 4;
+      const includeAnswers = $('#photo-solve-answers').checked;
+      const replace = $('#photo-append-mode').value === 'replace';
+
+      closeModal('modal-step-scan');
+      showLoading('Çalışma kağıdı tasarlanıyor...', `${stepMemoryQuestions.length} soru yerleştiriliyor`);
+      try {
+        if (replace) Store.clearQuestions();
+        Store.updateMeta({ optionCount, compactLevel: 0, balanceLastPage: true });
+        Store.addQuestions(stepMemoryQuestions);
+        const totalAdded = stepMemoryQuestions.length;
+        stepMemoryQuestions = [];
+        uploadedPages = [];
+        renderPhotoQueue();
+
+        if (includeAnswers) {
+          $('#loading-title').textContent = 'Konu Anlatımlı Cevap Anahtarı Hazırlanıyor...';
+          const curQs = Store.getState().questions;
+          const ak = await AI.generateAnswerKey({
+            questions: curQs,
+            includeSolutions: true,
+            onStatus: (m) => { $('#loading-desc').textContent = m; }
+          });
+          Store.applyBulkAnswers(ak.answers || []);
+          Store.updateMeta({ includeSolutions: true });
+        }
+
+        $('#loading-title').textContent = 'Otomatik Kalite Kontrol & A4 Tasarım...';
+        const qaRep = await QA.runFullVerificationLoop({
+          allowAiRepair: true,
+          onProgress: (m) => { $('#loading-desc').textContent = m; }
+        });
+        lastQaReport = qaRep;
+        renderStatusAndBadges();
+        showToast(`✅ ${totalAdded} soru sırayla hafızaya alınıp yeniden tasarlandı!`);
+        switchTab('tab-preview');
+        renderQaPanels(qaRep);
+      } catch (err) {
+        alert(err.message);
+      } finally {
+        hideLoading();
+      }
+    });
+
     $('#photo-thumbs').addEventListener('click', async (e) => {
       const delBtn = e.target.closest('[data-del-photo]');
       if (delBtn) {
         uploadedPages.splice(parseInt(delBtn.dataset.delPhoto, 10), 1);
         renderPhotoQueue();
+        return;
+      }
+      const stepBtn = e.target.closest('[data-step-idx]');
+      if (stepBtn) {
+        await openStepScanWizard(parseInt(stepBtn.dataset.stepIdx, 10));
         return;
       }
       const cropBtn = e.target.closest('[data-crop-idx]');
@@ -959,17 +1147,23 @@
       const includeAnswers = $('#photo-solve-answers').checked;
       const replace = $('#photo-append-mode').value === 'replace';
 
-      showLoading('Çoklu soru sayfaları analiz ediliyor...', `${uploadedPages.length} sayfadaki tüm sorular çıkarılıyor`);
+      showLoading('Sayfa soru soru bölünüp hafızaya alınıyor...', `${uploadedPages.length} sayfa yatay boşluklara göre parçalara ayrılıyor`);
       try {
+        if (replace) Store.clearQuestions();
+        Store.updateMeta({ optionCount, compactLevel: 0, balanceLastPage: true });
+
+        let streamedCount = 0;
         const { questions: extracted, provider } = await AI.extractBulkQuestionsFromPages({
           pages: uploadedPages,
           optionCount,
           includeAnswers,
           layoutMode,
+          onQuestionReady: (q, idx) => {
+            streamedCount = idx;
+            $('#loading-title').textContent = `${idx}. Soru Hafızaya Alındı ✓`;
+          },
           onStatus: (m) => { $('#loading-desc').textContent = m; }
         });
-        if (replace) Store.clearQuestions();
-        Store.updateMeta({ optionCount, compactLevel: 0, balanceLastPage: true });
         Store.addQuestions(extracted);
         uploadedPages = [];
         renderPhotoQueue();
@@ -981,7 +1175,7 @@
         });
         lastQaReport = qaRep;
         renderStatusAndBadges();
-        showToast(`✅ ${extracted.length} soru toplu alınıp yeniden tasarlandı (${provider})!`);
+        showToast(`✅ ${extracted.length} soru sırayla hafızaya alınıp yeniden tasarlandı (${provider})!`);
         switchTab('tab-preview');
         renderQaPanels(qaRep);
       } catch (err) {
