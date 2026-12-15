@@ -100,25 +100,7 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
       }
     }
 
-    // Fallback to legacy 11B single-image API
-    try {
-      const parsed = splitDataUrl(images[0]);
-      if (parsed) {
-        const imgBytes = Array.from(base64ToUint8Array(parsed.data));
-        const res = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-          prompt: `${sysMsg}\n\n${prompt}`,
-          image: imgBytes,
-          max_tokens: 3500
-        });
-        const text = extractWorkerResponseText(res);
-        if (text && text !== '{}' && text !== '""') {
-          return { text, provider: 'Cloudflare AI (Llama 3.2 Vision — Ücretsiz)' };
-        }
-      }
-    } catch (e) {
-      lastErr = e.message || String(e);
-    }
-
+    // Fallback to Gemma 3 12B / Mistral Small 3.1 (skip legacy 11B 5016 license-blocked model)
     throw new Error(lastErr);
   }
 
@@ -161,7 +143,16 @@ async function discoverGeminiModels(geminiKey) {
     }
     return cachedGeminiModels;
   }
-  const preferredOrder = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.6-pro', 'gemini-3.1-pro', 'gemini-flash-latest'];
+  const preferredOrder = [
+    'gemini-3.6-flash',
+    'gemini-3.5-flash',
+    'gemini-3.8-flash',
+    'gemini-flash-lite-latest',
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-pro',
+    'gemini-pro-latest',
+    'gemini-flash-latest'
+  ];
   try {
     const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=60', {
       headers: { 'x-goog-api-key': geminiKey },
@@ -174,20 +165,22 @@ async function discoverGeminiModels(geminiKey) {
           .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
           .map((m) => String(m.name || '').replace(/^models\//, ''))
       );
+      // Pick up to 5 distinct Gemini model pools (each has its own free-tier quota bucket!)
       const picked = preferredOrder.filter((m) => liveSet.has(m));
-      if (picked.length) {
-        cachedGeminiModels = picked.slice(0, 3);
-        return cachedGeminiModels;
-      }
-      // Fallback if none of preferredOrder in liveSet
-      const anyFlash = [...liveSet].filter((n) => /^gemini-.*(flash|pro)/i.test(n) && !/(embedding|tts|audio|live|image|thinking|deep-research)/i.test(n));
-      if (anyFlash.length) {
-        cachedGeminiModels = anyFlash.slice(0, 3);
+      const extraLiteOrPro = [...liveSet].filter(
+        (n) =>
+          /^gemini-.*(flash-lite|pro)/i.test(n) &&
+          !picked.includes(n) &&
+          !/(embedding|tts|audio|live|image|thinking|deep-research|customtools)/i.test(n)
+      );
+      const combined = [...picked, ...extraLiteOrPro].slice(0, 5);
+      if (combined.length) {
+        cachedGeminiModels = combined;
         return cachedGeminiModels;
       }
     }
   } catch (_) {}
-  return preferredOrder.slice(0, 3);
+  return preferredOrder.slice(0, 4);
 }
 
 export default {
@@ -387,11 +380,15 @@ export default {
       }
     }
 
+    const has429 = attempts.some((a) => String(a.error || '').includes('429'));
     return jsonRes(
       {
         ok: false,
-        needsLocalOcrFallback: images.length > 0,
-        error: 'Yapay zeka sağlayıcılarına ulaşılamadı.',
+        needsLocalOcrFallback: false,
+        quotaLimited: has429,
+        error: has429
+          ? 'Google Gemini ücretsiz dakika/günlük kotasına ulaşıldı (HTTP 429) ve yedek Cloudflare AI meşgul. 1 dakika bekleyip tekrar deneyin veya Cloudflare Settings → Variables and Secrets kısmına ücretsiz bir GROQ_API_KEY / OPENROUTER_API_KEY yedek anahtarı ekleyin.'
+          : 'Yapay zeka sağlayıcılarına şu an ulaşılamıyor. Biraz sonra tekrar deneyin.',
         attempts
       },
       503

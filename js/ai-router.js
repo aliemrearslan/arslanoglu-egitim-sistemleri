@@ -881,54 +881,46 @@ Yalnızca şu JSON formatında yanıt ver:
     return bands.length ? bands : [{ dataUrl: sliceCanvas.toDataURL('image/jpeg', 0.92), label: colLabel }];
   }
 
-  function prepareVisionSlices(imageDataUrl, layoutMode = 'auto') {
+  // ---------- Clean High-Res Photo Enhancer (NEVER chops horizontally through the middle of a question!) ----------
+  function prepareVisionSlices(imageDataUrl, layoutMode = 'single-col') {
     return new Promise((resolve) => {
       const img = new Image();
-      img.onerror = () => resolve([{ dataUrl: imageDataUrl, label: 'Tam Sayfa', xOffset: 0, xScale: 1 }]);
+      img.onerror = () => resolve([{ dataUrl: imageDataUrl, label: 'Tam Sayfa' }]);
       img.onload = () => {
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
 
-        const makeCanvasSlice = (sx, sw, maxW = 1200) => {
-          const ratio = Math.min(1, maxW / sw);
+        const renderClean = (sx, sw, maxDim = 1550) => {
+          const ratio = Math.min(1, maxDim / Math.max(sw, ih));
           const cw = Math.max(60, Math.round(sw * ratio));
           const ch = Math.max(60, Math.round(ih * ratio));
           const canvas = document.createElement('canvas');
           canvas.width = cw;
           canvas.height = ch;
-          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          const ctx = canvas.getContext('2d');
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, cw, ch);
           try {
-            ctx.filter = 'contrast(1.16) brightness(1.03)';
+            ctx.filter = 'contrast(1.12) brightness(1.02)';
           } catch (_) {}
           ctx.drawImage(img, sx, 0, sw, ih, 0, 0, cw, ch);
-          return canvas;
+          return canvas.toDataURL('image/jpeg', 0.88);
         };
 
-        let splitRatio = null;
         if (layoutMode === 'two-col' && iw >= 520) {
-          splitRatio = detectTwoColumnGutter(img) || 0.5;
-        } else if (layoutMode === 'auto' && iw >= 520 && iw / ih > 0.55) {
-          splitRatio = detectTwoColumnGutter(img);
-        }
-
-        const resultBands = [];
-        if (splitRatio !== null) {
+          const splitRatio = detectTwoColumnGutter(img) || 0.5;
           const pad = 0.015;
           const leftW = Math.round(iw * Math.min(0.65, splitRatio + pad));
           const rightX = Math.round(iw * Math.max(0.35, splitRatio - pad));
           const rightW = iw - rightX;
-
-          const leftCanvas = makeCanvasSlice(0, leftW, 1100);
-          const rightCanvas = makeCanvasSlice(rightX, rightW, 1100);
-          resultBands.push(...segmentSliceIntoQuestionBands(leftCanvas, 'Sol Sütun'));
-          resultBands.push(...segmentSliceIntoQuestionBands(rightCanvas, 'Sağ Sütun'));
+          resolve([
+            { dataUrl: renderClean(0, leftW, 1500), label: 'Sol Sütun' },
+            { dataUrl: renderClean(rightX, rightW, 1500), label: 'Sağ Sütun' }
+          ]);
         } else {
-          const fullCanvas = makeCanvasSlice(0, iw, 1300);
-          resultBands.push(...segmentSliceIntoQuestionBands(fullCanvas, 'Sayfa'));
+          // Default: WHOLE UNCUT PAGE in 1 single API call -> zero sliced questions, 10x less quota!
+          resolve([{ dataUrl: renderClean(0, iw, 1600), label: 'Tam Sayfa' }]);
         }
-        resolve(resultBands);
       };
       img.src = imageDataUrl;
     });
@@ -1098,81 +1090,80 @@ Yalnızca geçerli JSON döndür:
     return parseTurkishMcqText(cleanRaw, optionCount);
   }
 
-  // ---------- Single-Question High-Precision Extractor (for Step-by-Step Interactive Wizard!) ----------
+  // ---------- Single-Question High-Precision 1-Call Extractor (for Step-by-Step Interactive Wizard!) ----------
   async function extractSingleQuestionFromCrop({ croppedDataUrl, sourcePageDataUrl, optionCount = 4, onStatus }) {
     if (!croppedDataUrl) throw new Error('Önce soru alanını seçin.');
 
-    // Enhance crop contrast for maximum Turkish character sharpness
     const enhancedUrl = await new Promise((resolve) => {
       const img = new Image();
       img.onerror = () => resolve(croppedDataUrl);
       img.onload = () => {
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
-        const ratio = Math.min(1, 1300 / Math.max(iw, ih));
+        const ratio = Math.min(1, 1400 / Math.max(iw, ih));
         const c = document.createElement('canvas');
         c.width = Math.max(40, Math.round(iw * ratio));
         c.height = Math.max(40, Math.round(ih * ratio));
         const ctx = c.getContext('2d');
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, c.width, c.height);
-        try { ctx.filter = 'contrast(1.16) brightness(1.03)'; } catch (_) {}
+        try { ctx.filter = 'contrast(1.12) brightness(1.02)'; } catch (_) {}
         ctx.drawImage(img, 0, 0, c.width, c.height);
-        resolve(c.toDataURL('image/jpeg', 0.92));
+        resolve(c.toDataURL('image/jpeg', 0.9));
       };
       img.src = croppedDataUrl;
     });
 
-    if (onStatus) onStatus('1. Aşama: Seçili soru kelimesi kelimesine okunuyor...');
-    const verbatimPrompt = `Bu görüntüde YALNIZCA TEK BİR TÜRKÇE ÇOKTAN SEÇMELİ SORU bulunmaktadır.
-Görüntüdeki TÜM Türkçe yazıları yukarıdan aşağıya doğru, HİÇBİR SATIRI, 1-2-3-4 / I-II-III-IV MADDESİNİ, PARANTEZ İÇİ HARFİ ((D), (Y)), PUANLAMA KURALINI (+10, -5), TABLO BİLGİSİNİ VE EN ALTTAKİ KOYU YAZILI SORU CÜMLESİNİ ATLAMADAN KELİMESİ KELİMESİNE düz metin olarak yaz.
-Asla özetleme yapma, asla İngilizce kelime uydurma, sadece fotoğrafta gördüğün her kelimeyi ve şıkkı (A, B, C, D${optionCount === 5 ? ', E' : ''}) eksiksiz aktar.
-Soruda resim, grafik veya şekil varsa o kısma [GÖRSEL: kısa açıklama] notu ekle.`;
+    const optKeys = optionCount === 5 ? 'A, B, C, D, E' : 'A, B, C, D';
+    const optSchema = optionCount === 5
+      ? '{"A":"","B":"","C":"","D":"","E":""}'
+      : '{"A":"","B":"","C":"","D":""}';
 
-    let rawTranscript = '';
-    let provider = '';
-    try {
-      const res = await requestAI({
-        prompt: verbatimPrompt,
-        images: [enhancedUrl],
-        expectJson: false,
-        temperature: 0.0,
-        onStatus
-      });
-      rawTranscript = String(res.data || '').trim();
-      provider = res.provider;
-    } catch (err) {
-      if (err.needsLocalOcrFallback) {
-        rawTranscript = await runLocalTurkishOcr(enhancedUrl, onStatus);
-        provider = 'Yerel Türkçe OCR';
-      } else {
-        throw err;
-      }
-    }
+    if (onStatus) onStatus('Seçili soru tek seferde kayıpsız okunuyor...');
+    const prompt = `Bu görüntüde YALNIZCA TEK BİR TÜRKÇE ÇOKTAN SEÇMELİ SORU vardır.
+Görüntüdeki HER KELİMEYİ, HER 1-2-3-4 / I-II-III MADDESİNİ, HER TABLO HÜCRESİNİ, HER PUANLAMA/KURAL AÇIKLAMASINI (+10, -5 vb.) VE EN ALTTAKİ KOYU SORU CÜMLESİNİ KELİMESİ KELİMESİNE oku.
 
-    if (rawTranscript.length < 15) {
-      throw new Error('Seçilen alanda okunabilir soru metni bulunamadı. Çerçeveyi sorunun tamamını kapsayacak şekilde genişletin.');
-    }
+KESİN KURALLAR:
+1. HİÇBİR SATIRI VEYA MADDEYİ ATLA veya ÖZETLEME YAPMA!
+2. Sorunun üst açıklaması, 1-2-3-4 / I-II-III maddeleri, tablo bilgileri VE puanlama/kural cümlelerinin TAMAMINI satır düzenini koruyarak "passage" alanına yaz (yoksa "").
+3. En alttaki asıl soru cümlesinin TAMAMINI ("Buna göre ... kaç olacaktır?", "Aşağıdakilerden hangisi...") tek kelime eksiltmeden "stem" alanına yaz.
+4. Tüm şıkları (${optKeys}) eksiksiz "options" içine yaz; başına tekrar "A)" yazma.
+5. Asla İngilizce kelime uydurma; sadece fotoğrafta yazan Türkçe metni aktar.
 
-    if (onStatus) onStatus('2. Aşama: Soru kayıpsız olarak metin, soru kökü ve şıklara ayrılıyor...');
-    const structured = await structureVerbatimSliceText(rawTranscript, optionCount, onStatus);
-    if (!structured.length) {
-      throw new Error('Seçili alandan çoktan seçmeli soru ayrıştırılamadı. Şıkların (A-D) çerçeve içinde olduğundan emin olun.');
+Yalnızca şu JSON formatında yanıt ver:
+{"passage":"","stem":"","options":${optSchema}}`;
+
+    const res = await requestAI({
+      prompt,
+      images: [enhancedUrl],
+      expectJson: true,
+      temperature: 0.0,
+      onStatus
+    });
+
+    const rawQ = res.data?.questions?.[0] || res.data;
+    if (!rawQ || (!rawQ.stem && !rawQ.passage)) {
+      throw new Error('Seçilen alandan soru okunamadı. Çerçeveyi sorunun tamamını kapsayacak şekilde ayarlayıp tekrar deneyin.');
     }
 
     const q = {
-      ...structured[0],
-      sourcePageDataUrl: sourcePageDataUrl || croppedDataUrl,
-      rawTranscript
+      passage: String(rawQ.passage || '').trim(),
+      stem: String(rawQ.stem || '').trim(),
+      options: rawQ.options || { A: '', B: '', C: '', D: '' },
+      answer: '',
+      topicTag: '',
+      conceptNote: '',
+      solution: '',
+      sourcePageDataUrl: sourcePageDataUrl || croppedDataUrl
     };
-    return { question: q, provider: provider || lastProviderUsed };
+    return { question: q, provider: res.provider || lastProviderUsed };
   }
 
   async function extractBulkQuestionsFromPages({
     pages,
     optionCount = 4,
     includeAnswers = false,
-    layoutMode = 'auto',
+    layoutMode = 'single-col',
     onQuestionReady,
     onStatus
   }) {
@@ -1180,6 +1171,10 @@ Soruda resim, grafik veya şekil varsa o kısma [GÖRSEL: kısa açıklama] notu
       throw new Error('Lütfen en az bir soru sayfası fotoğrafı veya PDF yükleyin.');
     }
 
+    const optKeys = optionCount === 5 ? 'A, B, C, D, E' : 'A, B, C, D';
+    const optSchema = optionCount === 5
+      ? '{"A":"","B":"","C":"","D":"","E":""}'
+      : '{"A":"","B":"","C":"","D":""}';
     const allExtracted = [];
     let usedProvider = '';
 
@@ -1198,62 +1193,68 @@ Soruda resim, grafik veya şekil varsa o kısma [GÖRSEL: kısa açıklama] notu
         );
         if (structured.length >= 1) {
           pageQuestions = structured.map((q) => ({ ...q, sourcePageDataUrl: page.imageDataUrl || '' }));
-          usedProvider = 'PDF Metin Okuyucu + 70B Yapılandırıcı';
+          usedProvider = 'PDF Metin Okuyucu';
         }
       }
 
       if (!pageQuestions.length && page.imageDataUrl) {
-        // Smart auto-gutter detection + scanner contrast boost
         const slices = await prepareVisionSlices(page.imageDataUrl, layoutMode);
 
         for (let sIdx = 0; sIdx < slices.length; sIdx++) {
           const slice = slices[sIdx];
           const sliceLabel = slices.length > 1 ? `${pageLabel} — ${slice.label}` : pageLabel;
+          if (onStatus) onStatus(`${sliceLabel} tek seferde kayıpsız taranıyor...`);
 
-          // STAGE 1: Pure Verbatim Line-by-Line Vision Transcription (ZERO tag/JSON juggling -> ZERO dropped lines!)
-          if (onStatus) onStatus(`${sliceLabel} satır satır okunuyor (1. Aşama — Saf Görsel Okuma)...`);
-          const verbatimPrompt = `Bu görüntü bir TÜRKÇE test/soru sayfasının ${slices.length > 1 ? slice.label.toUpperCase() + ' kısmıdır' : 'tamamıdır'}.
-Görevin YALNIZCA görüntüde gözünün gördüğü TÜM TÜRKÇE YAZILARI yukarıdan aşağıya doğru, satır satır, KELİMESİ KELİMESİNE düz metin olarak yazmaktır.
+          // 1 SINGLE SHOT PER PAGE (ZERO horizontal slicing, 16x less quota, complete question context!)
+          const singleShotPrompt = `Bu görüntüdeki TÜM Türkçe çoktan seçmeli soruları KELİMESİ KELİMESİNE ve EKSİKSİZ oku.
 
-KESİN KURALLAR:
-1. HİÇBİR SATIRI, MADDEYİ (1, 2, 3, 4 veya I, II, III, IV), PARANTEZ İÇİ HARFİ ((D), (Y)), SAYIYI (+10, -5), TABLO HÜCRESİNİ VEYA EN ALTTAKİ KOYU YAZILI SORU CÜMLESİNİ ATLAMA!
-2. Özetleme yapma, sınıflandırma yapma, yorum ekleme, JSON yazma — yalnızca fotoğrafta yazan her kelimeyi ve şıkkı (A, B, C, D${optionCount === 5 ? ', E' : ''}) aynen aktar.
-3. Asla İngilizce kelime uydurma; yalnızca görüntüdeki gerçek Türkçe yazıları yaz.
-4. Bir sorunun içinde resim, grafik, harita veya şekil varsa o yere tek satır [GÖRSEL: şeklin kısa açıklaması] yaz.
-5. Kenardan yarım kesilmiş başka sütuna ait eksik harf parçalarını yazma.`;
+KESİN VE TAVİZSİZ KURALLAR:
+1. Sayfada 2 sütun varsa önce SOL sütundaki soruları yukarıdan aşağıya, sonra SAĞ sütundaki soruları yukarıdan aşağıya sırayla al. Hiçbir soruyu atlama ve bir sorunun metnini asla başka bir soruya karıştırma!
+2. HİÇBİR SATIRI, 1-2-3-4 / I-II-III MADDESİNİ, TABLO SATIRINI, PUANLAMA KURALINI (+10, -5 vb.) VEYA KOYU YAZILI SORU CÜMLESİNİ EKSİLTME!
+3. Her sorunun üst metnini, 1-2-3-4 / I-II-III maddelerini, tablo verilerini VE puanlama/kural açıklamalarının TAMAMINI satır düzenini koruyarak "passage" alanına koy (yoksa ""). Ana soru numarasını (en baştaki "2.") koyma ama sorunun içindeki 1-2-3-4 maddelerini aynen koru.
+4. Her sorunun en alttaki asıl soru cümlesinin TAMAMINI ("Buna göre ... kaç olacaktır?", "Aşağıdakilerden hangisi...") "stem" alanına koy.
+5. Tüm şıkları (${optKeys}) eksiksiz "options" içine yaz; başına tekrar "A)" yazma.
+6. Asla İngilizce kelime uydurma; sadece fotoğrafta yazan gerçek Türkçe metni aktar.
+7. ${includeAnswers ? 'Her soru için öğrenciye konuyu anlatan 2 cümlelik ders notu ("conceptNote"), adım adım çözüm ("solution"), kısa konu başlığı ("topicTag") ve kesin doğru şıkkı ("answer") da doldur.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
 
-          let rawTranscript = '';
-          try {
-            const res = await requestAI({
-              prompt: verbatimPrompt,
-              images: [slice.dataUrl],
-              expectJson: false,
-              temperature: 0.0,
-              onStatus: (m) => onStatus && onStatus(`${sliceLabel}: ${m}`)
-            });
-            usedProvider = res.provider;
-            rawTranscript = String(res.data || '').trim();
-          } catch (err) {
-            if (err.needsLocalOcrFallback) {
-              rawTranscript = await runLocalTurkishOcr(slice.dataUrl, (m) =>
-                onStatus && onStatus(`${sliceLabel}: ${m}`)
-              );
-              usedProvider = 'Yerel Türkçe OCR';
-            } else {
-              throw err;
-            }
-          }
+Yalnızca geçerli JSON döndür:
+{
+  "questions": [
+    {
+      "passage": "",
+      "stem": "",
+      "options": ${optSchema},
+      "topicTag": "",
+      "conceptNote": "",
+      "solution": "",
+      "answer": ""
+    }
+  ]
+}`;
 
-          if (rawTranscript.length >= 25) {
-            // STAGE 2: 70B Lossless Structural Parsing (preserves 100% of items, scoring rules & full bottom stem!)
-            if (onStatus) onStatus(`${sliceLabel} kayıpsız yapılandırılıyor (2. Aşama — 70B Düzenleme)...`);
-            const structuredSlice = await structureVerbatimSliceText(rawTranscript, optionCount, (m) =>
-              onStatus && onStatus(`${sliceLabel}: ${m}`)
-            );
-            structuredSlice.forEach((sq) => {
-              sq.sourcePageDataUrl = page.imageDataUrl;
+          const res = await requestAI({
+            prompt: singleShotPrompt,
+            images: [slice.dataUrl],
+            expectJson: true,
+            temperature: 0.0,
+            onStatus: (m) => onStatus && onStatus(`${sliceLabel}: ${m}`)
+          });
+          usedProvider = res.provider;
+          const list = Array.isArray(res.data) ? res.data : res.data?.questions;
+          if (Array.isArray(list)) {
+            list.forEach((raw) => {
+              const sq = {
+                passage: String(raw.passage || '').trim(),
+                stem: String(raw.stem || '').trim(),
+                options: raw.options || { A: '', B: '', C: '', D: '' },
+                answer: String(raw.answer || '').trim().toUpperCase().replace(/[^A-E]/g, '').slice(0, 1),
+                topicTag: String(raw.topicTag || '').trim(),
+                conceptNote: String(raw.conceptNote || '').trim(),
+                solution: String(raw.solution || '').trim(),
+                sourcePageDataUrl: page.imageDataUrl
+              };
               const dupKey = (sq.stem || sq.passage || '').toLocaleLowerCase('tr-TR').replace(/\s+/g, '').slice(0, 65);
-              if (!dupKey || !pageSeenKeys.has(dupKey)) {
+              if ((sq.stem || sq.passage) && (!dupKey || !pageSeenKeys.has(dupKey))) {
                 if (dupKey) pageSeenKeys.add(dupKey);
                 pageQuestions.push(sq);
                 if (onQuestionReady) onQuestionReady(sq, allExtracted.length + pageQuestions.length);
@@ -1264,43 +1265,13 @@ KESİN KURALLAR:
       }
 
       if (pageQuestions.length) {
-        // Deduplicate any question caught on the slight overlap seam between Left & Right columns
-        const uniquePageQs = [];
-        const seenKeys = new Set();
-        for (const q of pageQuestions) {
-          const key = (q.stem || q.passage || '').toLocaleLowerCase('tr-TR').replace(/\s+/g, '').slice(0, 65);
-          if (key && seenKeys.has(key)) continue;
-          if (key) seenKeys.add(key);
-          uniquePageQs.push(q);
-        }
-
-        allExtracted.push(...uniquePageQs);
-        if (onStatus) onStatus(`${pageLabel} tamamlandı → ${uniquePageQs.length} soru kayıpsız alındı (toplam ${allExtracted.length}).`);
+        allExtracted.push(...pageQuestions);
+        if (onStatus) onStatus(`${pageLabel} tamamlandı → ${pageQuestions.length} soru alındı.`);
       }
     }
 
     if (!allExtracted.length) {
-      throw new Error('Yüklenen sayfalardan okunabilir çoktan seçmeli soru çıkarılamadı. Fotoğrafı daha yakın ve aydınlık çekerek tekrar deneyin.');
-    }
-
-    // STAGE 3: Pedagogical Konu Anlatımlı Öğrenci Cevap Anahtarı (3'erli doğru gruplar)
-    if (includeAnswers) {
-      try {
-        const ak = await generateAnswerKey({
-          questions: allExtracted,
-          includeSolutions: true,
-          onStatus
-        });
-        (ak.answers || []).forEach((ans) => {
-          const idx = (ans.number || 1) - 1;
-          if (allExtracted[idx]) {
-            allExtracted[idx].answer = ans.answer || allExtracted[idx].answer;
-            allExtracted[idx].topicTag = ans.topicTag || allExtracted[idx].topicTag;
-            allExtracted[idx].conceptNote = ans.conceptNote || allExtracted[idx].conceptNote;
-            allExtracted[idx].solution = ans.solution || allExtracted[idx].solution;
-          }
-        });
-      } catch (_) {}
+      throw new Error('Yüklenen sayfalardan okunabilir çoktan seçmeli soru çıkarılamadı.');
     }
 
     lastProviderUsed = usedProvider || lastProviderUsed;
