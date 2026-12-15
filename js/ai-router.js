@@ -688,8 +688,86 @@ Yalnızca şu JSON formatında yanıt ver:
     }
   }
 
-  // ---------- Scanner Contrast Enhancement & 2-Column Auto-Splitter ----------
-  function prepareVisionSlices(imageDataUrl, layoutMode = 'two-col') {
+  // ---------- Smart Vertical Gutter Detector + Scanner Contrast Enhancement ----------
+  function detectTwoColumnGutter(img) {
+    // Downscale onto a fast 320px analysis canvas and check vertical whitespace band in middle 38%..62%
+    const aw = 320;
+    const ah = Math.max(120, Math.round((img.naturalHeight || img.height) * (aw / (img.naturalWidth || img.width))));
+    const c = document.createElement('canvas');
+    c.width = aw;
+    c.height = ah;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, aw, ah);
+    ctx.drawImage(img, 0, 0, aw, ah);
+    const data = ctx.getImageData(0, 0, aw, ah).data;
+
+    const yStart = Math.round(ah * 0.14);
+    const yEnd = Math.round(ah * 0.88);
+    const rows = Math.max(1, yEnd - yStart);
+
+    // Measure paper brightness baseline (top 20% brightest samples)
+    let sumBright = 0;
+    let cntBright = 0;
+    for (let y = yStart; y < yEnd; y += 4) {
+      for (let x = 0; x < aw; x += 4) {
+        const idx = (y * aw + x) * 4;
+        const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        if (lum > 180) { sumBright += lum; cntBright++; }
+      }
+    }
+    const paperLum = cntBright > 20 ? sumBright / cntBright : 235;
+    const inkThreshold = Math.max(115, paperLum - 48);
+
+    // Count ink density per column x
+    const inkRatio = new Float32Array(aw);
+    for (let x = 0; x < aw; x++) {
+      let dark = 0;
+      for (let y = yStart; y < yEnd; y++) {
+        const idx = (y * aw + x) * 4;
+        const lum = 0.299 * data[idx] + 0.587 * data[idx + 1] + 0.114 * data[idx + 2];
+        if (lum < inkThreshold) dark++;
+      }
+      inkRatio[x] = dark / rows;
+    }
+
+    // Verify there is substantial ink on BOTH left (10%..36%) and right (64%..90%) sides
+    let leftInk = 0, rightInk = 0;
+    for (let x = Math.round(aw * 0.1); x < Math.round(aw * 0.36); x++) leftInk += inkRatio[x];
+    for (let x = Math.round(aw * 0.64); x < Math.round(aw * 0.9); x++) rightInk += inkRatio[x];
+    if (leftInk < 0.8 || rightInk < 0.8) return null;
+
+    // Look for a clean vertical whitespace band (width >= 2% of page) near center (38%..62%)
+    // Allow a 1-2px vertical divider line right in the middle of the gutter
+    const xMin = Math.round(aw * 0.38);
+    const xMax = Math.round(aw * 0.62);
+    const bandHalf = 3; // 7px window (~2.2% of page width)
+    let bestX = -1;
+    let bestScore = Infinity;
+
+    for (let x = xMin; x <= xMax; x++) {
+      // Ignore the single darkest 1px line inside the band (center vertical rule)
+      let bandVals = [];
+      for (let dx = -bandHalf; dx <= bandHalf; dx++) {
+        bandVals.push(inkRatio[x + dx]);
+      }
+      bandVals.sort((a, b) => a - b);
+      // Average of the cleanest 5 of 7 columns (ignores a 1-2px divider line)
+      const avgClean = (bandVals[0] + bandVals[1] + bandVals[2] + bandVals[3] + bandVals[4]) / 5;
+      if (avgClean < bestScore) {
+        bestScore = avgClean;
+        bestX = x;
+      }
+    }
+
+    // True 2-column gutter has < 1.5% ink across the whitespace band!
+    if (bestX !== -1 && bestScore < 0.015) {
+      return bestX / aw;
+    }
+    return null;
+  }
+
+  function prepareVisionSlices(imageDataUrl, layoutMode = 'auto') {
     return new Promise((resolve) => {
       const img = new Image();
       img.onerror = () => resolve([{ dataUrl: imageDataUrl, label: 'Tam Sayfa', xOffset: 0, xScale: 1 }]);
@@ -697,7 +775,7 @@ Yalnızca şu JSON formatında yanıt ver:
         const iw = img.naturalWidth || img.width;
         const ih = img.naturalHeight || img.height;
 
-        const renderSlice = (sx, sw, maxOutDim = 1500) => {
+        const renderSlice = (sx, sw, maxOutDim = 1550) => {
           const ratio = Math.min(1, maxOutDim / Math.max(sw, ih));
           const cw = Math.max(60, Math.round(sw * ratio));
           const ch = Math.max(60, Math.round(ih * ratio));
@@ -714,14 +792,21 @@ Yalnızca şu JSON formatında yanıt ver:
           return canvas.toDataURL('image/jpeg', 0.91);
         };
 
-        // Only split into Left/Right columns when user chose 2-col AND image isn't a narrow single-column strip
-        if (layoutMode === 'two-col' && iw >= 520 && iw / ih > 0.52) {
-          const leftW = Math.round(iw * 0.52);
-          const rightX = Math.round(iw * 0.48);
+        let splitRatio = null;
+        if (layoutMode === 'two-col' && iw >= 520) {
+          splitRatio = detectTwoColumnGutter(img) || 0.5;
+        } else if (layoutMode === 'auto' && iw >= 520 && iw / ih > 0.55) {
+          splitRatio = detectTwoColumnGutter(img);
+        }
+
+        if (splitRatio !== null) {
+          const pad = 0.015;
+          const leftW = Math.round(iw * Math.min(0.65, splitRatio + pad));
+          const rightX = Math.round(iw * Math.max(0.35, splitRatio - pad));
           const rightW = iw - rightX;
           resolve([
-            { dataUrl: renderSlice(0, leftW, 1550), label: 'Sol Sütun', xOffset: 0, xScale: 0.52 },
-            { dataUrl: renderSlice(rightX, rightW, 1550), label: 'Sağ Sütun', xOffset: 0.48, xScale: 0.52 }
+            { dataUrl: renderSlice(0, leftW, 1550), label: 'Sol Sütun', xOffset: 0, xScale: leftW / iw },
+            { dataUrl: renderSlice(rightX, rightW, 1550), label: 'Sağ Sütun', xOffset: rightX / iw, xScale: rightW / iw }
           ]);
         } else {
           resolve([{ dataUrl: renderSlice(0, iw, 1650), label: 'Tam Sayfa', xOffset: 0, xScale: 1 }]);

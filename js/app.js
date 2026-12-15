@@ -954,7 +954,7 @@
         return;
       }
 
-      const layoutMode = $('#photo-layout-mode')?.value || 'two-col';
+      const layoutMode = $('#photo-layout-mode')?.value || 'auto';
       const optionCount = parseInt($('#photo-options').value, 10) || 4;
       const includeAnswers = $('#photo-solve-answers').checked;
       const replace = $('#photo-append-mode').value === 'replace';
