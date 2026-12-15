@@ -190,7 +190,73 @@ window.ArslanogluPaginator = (() => {
     return { padTop: PAD_TOP, padBottom: PAD_BOTTOM, padX: PAD_X, colGap: COL_GAP };
   }
 
-  // Paginate questions with exact rendered height measurement
+  function buildStudyCardHtml(q, idx) {
+    const num = idx + 1;
+    const ans = q.answer || '—';
+    const topicHtml = q.topicTag ? `<span class="ws-study-topic">${esc(q.topicTag)}</span>` : '';
+    const conceptHtml = q.conceptNote
+      ? `<div class="ws-study-concept"><strong>Konu Notu:</strong> ${esc(q.conceptNote)}</div>`
+      : '';
+    const solText = q.solution || (q.answer ? `Doğru seçenek ${q.answer} şıkkıdır.` : 'Cevap henüz belirlenmemiştir.');
+    return `<article class="ws-study-card" data-ak-index="${idx}">
+      <div class="ws-study-head">
+        <span class="ws-study-badge"><span>Soru ${num}</span><span class="ws-study-ans-pill">${esc(ans)}</span></span>
+        ${topicHtml}
+      </div>
+      ${conceptHtml}
+      <div class="ws-study-sol"><strong>Çözüm:</strong> ${esc(solText)}</div>
+    </article>`;
+  }
+
+  function buildAnswerKeyTopHtml(meta, questions) {
+    return `<div class="ws-ak-top">
+      <div class="ws-ak-banner">
+        <div>
+          <h2>${meta.includeSolutions ? 'CEVAP ANAHTARI VE KONU ANLATIMLI ÇÖZÜM REHBERİ' : 'CEVAP ANAHTARI'}</h2>
+          <span>${esc(meta.title || 'Çalışma Kağıdı')} ${meta.subject ? '• ' + esc(meta.subject) : ''} ${meta.level ? '• ' + esc(meta.level) : ''}</span>
+        </div>
+        <div style="text-align:right; font-size:10px; font-weight:700; flex-shrink:0;">
+          <div>${esc(window.ArslanogluStore.BRAND.appName)}</div>
+          <div style="opacity:0.85;">Toplam ${questions.length} Soru</div>
+        </div>
+      </div>
+      <div class="ws-ak-table">
+        ${questions
+          .map(
+            (q, idx) => `<div class="ws-ak-cell">
+              <div class="ws-ak-cell-num">${idx + 1}</div>
+              <div class="ws-ak-cell-ans">${esc(q.answer || '—')}</div>
+            </div>`
+          )
+          .join('')}
+      </div>
+      ${meta.includeSolutions ? '<div class="ws-ak-section-label">Öğrenci Konu Özeti ve Adım Adım Çözüm Notları</div>' : ''}
+    </div>`;
+  }
+
+  function balanceTwoCols(combined, heightFn, colGap, maxAllow) {
+    if (combined.length < 2) return null;
+    const calcH = (arr) =>
+      arr.reduce((sum, item, i) => sum + heightFn(item) + (i > 0 ? colGap : 0), 0);
+    let bestSplit = null;
+    let bestDiff = Infinity;
+    for (let split = 1; split < combined.length; split++) {
+      const leftArr = combined.slice(0, split);
+      const rightArr = combined.slice(split);
+      const lH = calcH(leftArr);
+      const rH = calcH(rightArr);
+      if (lH <= maxAllow && rH <= maxAllow) {
+        const diff = Math.abs(lH - rH) + (rH > lH ? 18 : 0);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          bestSplit = { left: leftArr, right: rightArr };
+        }
+      }
+    }
+    return bestSplit;
+  }
+
+  // Paginate questions + height-measured Answer Key / Student Study Guide pages
   function paginate(state) {
     const { meta, questions } = state;
     const sandbox = ensureSandbox();
@@ -198,14 +264,24 @@ window.ArslanogluPaginator = (() => {
     const metrics = getLayoutMetrics(meta);
     const colWidth = (A4_WIDTH - metrics.padX * 2 - GUTTER_W) / 2;
 
-    // 1) Measure headers & footer heights
+    const studyItems = meta.includeSolutions
+      ? questions
+          .map((q, idx) => ({ q, index: idx }))
+          .filter((x) => x.q.conceptNote || x.q.solution || x.q.answer)
+      : [];
+
+    // 1) Measure headers, footer, questions AND study-note cards at exact 1-column width
     sandbox.innerHTML = `<div class="${cls}" style="height:auto; position:static;">
       <div id="m-hero">${buildHeroHeaderHtml(meta, questions.length)}</div>
       <div id="m-run">${buildRunningHeaderHtml(meta)}</div>
       <div id="m-foot">${buildFooterHtml(meta, 1, 1)}</div>
       <div id="m-inline">${buildInlineAnswerKeyHtml(questions)}</div>
+      <div id="m-aktop">${buildAnswerKeyTopHtml(meta, questions)}</div>
       <div id="m-col" style="width:${colWidth}px;">
         ${questions.map((q, i) => buildQuestionHtml(q, i, meta.optionCount)).join('')}
+      </div>
+      <div id="m-akcol" style="width:${colWidth}px;">
+        ${studyItems.map((it) => buildStudyCardHtml(it.q, it.index)).join('')}
       </div>
     </div>`;
 
@@ -213,9 +289,16 @@ window.ArslanogluPaginator = (() => {
     const runH = sandbox.querySelector('#m-run').offsetHeight + 12;
     const footH = sandbox.querySelector('#m-foot').offsetHeight + (meta.compactLevel >= 2 ? 8 : meta.compactLevel === 1 ? 10 : 14);
     const inlineAkH = sandbox.querySelector('#m-inline').offsetHeight + 12;
+    const akTopH = sandbox.querySelector('#m-aktop').offsetHeight + 10;
 
     const qNodes = sandbox.querySelectorAll('#m-col .ws-q');
     const qHeights = Array.from(qNodes).map((el) => Math.ceil(el.offsetHeight));
+
+    const akNodes = sandbox.querySelectorAll('#m-akcol .ws-study-card');
+    const akHeightsMap = new Map();
+    Array.from(akNodes).forEach((el) => {
+      akHeightsMap.set(parseInt(el.dataset.akIndex, 10), Math.ceil(el.offsetHeight));
+    });
 
     const innerTotalH = A4_HEIGHT - metrics.padTop - metrics.padBottom;
     const p1AvailableH = Math.max(240, innerTotalH - heroH - footH - 6);
@@ -253,34 +336,14 @@ window.ArslanogluPaginator = (() => {
 
       pages.push(curPage);
 
-      // Smart Column Balancing on the last question page (avoids all questions piled in left column while right is empty)
       if (meta.balanceLastPage !== false && pages.length > 0) {
         const last = pages[pages.length - 1];
         const combined = [...last.left, ...last.right];
         const maxAllow = last.pageIndex === 0 ? p1AvailableH : pNAvailableH;
-        if (combined.length >= 2) {
-          const calcH = (arr) =>
-            arr.reduce((sum, item, i) => sum + (qHeights[item.index] || 120) + (i > 0 ? metrics.colGap : 0), 0);
-          let bestSplit = null;
-          let bestDiff = Infinity;
-          for (let split = 1; split < combined.length; split++) {
-            const leftArr = combined.slice(0, split);
-            const rightArr = combined.slice(split);
-            const lH = calcH(leftArr);
-            const rH = calcH(rightArr);
-            if (lH <= maxAllow && rH <= maxAllow) {
-              // Prefer left >= right slightly for natural top-to-bottom reading flow
-              const diff = Math.abs(lH - rH) + (rH > lH ? 18 : 0);
-              if (diff < bestDiff) {
-                bestDiff = diff;
-                bestSplit = { left: leftArr, right: rightArr };
-              }
-            }
-          }
-          if (bestSplit) {
-            last.left = bestSplit.left;
-            last.right = bestSplit.right;
-          }
+        const balanced = balanceTwoCols(combined, (it) => qHeights[it.index] || 120, metrics.colGap, maxAllow);
+        if (balanced) {
+          last.left = balanced.left;
+          last.right = balanced.right;
         }
       }
     }
@@ -294,33 +357,57 @@ window.ArslanogluPaginator = (() => {
       const calcColH = (arr) =>
         arr.reduce((sum, item, idx) => sum + (qHeights[item.index] || 120) + (idx > 0 ? metrics.colGap : 0), 0);
       if (Math.max(calcColH(last.left), calcColH(last.right)) > maxAllow) {
-        pages.push({ type: 'answerKey', isMainKey: true, solutionsChunk: [] });
+        pages.push({ type: 'answerKey', isMainKey: true, left: [], right: [] });
         inlineOnLastPage = false;
       }
     }
 
-    // Back Page Answer Key (with optional solutions pagination)
+    // Back Page Answer Key + Height-Measured 2-Column Pedagogical Student Study Guide!
     if (meta.answerKeyPlacement === 'backPage' && questions.length > 0) {
-      const answeredSolutions = meta.includeSolutions
-        ? questions
-            .map((q, idx) => ({ number: idx + 1, answer: q.answer || '—', solution: q.solution }))
-            .filter((x) => x.solution)
-        : [];
+      if (!studyItems.length) {
+        pages.push({ type: 'answerKey', isMainKey: true, left: [], right: [] });
+      } else {
+        const akGap = Math.max(6, metrics.colGap - 2);
+        const akP1H = Math.max(220, innerTotalH - akTopH - footH - 8);
+        const akPNH = Math.max(260, innerTotalH - runH - footH - 8);
 
-      const firstChunk = answeredSolutions.slice(0, 14);
-      pages.push({
-        type: 'answerKey',
-        isMainKey: true,
-        solutionsChunk: firstChunk
-      });
+        const akPages = [];
+        let curAk = { type: 'answerKey', isMainKey: true, left: [], right: [] };
+        let col = 'left';
+        let usedH = 0;
+        let maxH = akP1H;
 
-      // Extra solution pages if > 14 solutions
-      for (let i = 14; i < answeredSolutions.length; i += 24) {
-        pages.push({
-          type: 'answerKey',
-          isMainKey: false,
-          solutionsChunk: answeredSolutions.slice(i, i + 24)
+        studyItems.forEach((item) => {
+          const cH = akHeightsMap.get(item.index) || 95;
+          const needed = usedH === 0 ? cH : cH + akGap;
+          if (usedH > 0 && usedH + needed > maxH) {
+            if (col === 'left') {
+              col = 'right';
+              usedH = 0;
+            } else {
+              akPages.push(curAk);
+              curAk = { type: 'answerKey', isMainKey: false, left: [], right: [] };
+              col = 'left';
+              usedH = 0;
+              maxH = akPNH;
+            }
+          }
+          curAk[col].push(item);
+          usedH += usedH === 0 ? cH : cH + akGap;
         });
+        akPages.push(curAk);
+
+        // Balance columns on the last Answer Key page so there is never an empty right half!
+        const lastAk = akPages[akPages.length - 1];
+        const akCombined = [...lastAk.left, ...lastAk.right];
+        const akMax = lastAk.isMainKey ? akP1H : akPNH;
+        const akBal = balanceTwoCols(akCombined, (it) => akHeightsMap.get(it.index) || 95, akGap, akMax);
+        if (akBal) {
+          lastAk.left = akBal.left;
+          lastAk.right = akBal.right;
+        }
+
+        pages.push(...akPages);
       }
     }
 
@@ -377,50 +464,38 @@ window.ArslanogluPaginator = (() => {
         </section>`;
       }
 
-      // Answer Key Page
-      const keyGridHtml = page.isMainKey
-        ? `<div class="ws-ak-banner">
-            <div>
-              <h2>CEVAP ANAHTARI</h2>
-              <span>${esc(meta.title || 'Çalışma Kağıdı')} ${meta.subject ? '• ' + esc(meta.subject) : ''} ${meta.level ? '• ' + esc(meta.level) : ''}</span>
-            </div>
-            <div style="text-align:right; font-size:11px; font-weight:700;">
-              <div>${esc(window.ArslanogluStore.BRAND.appName)}</div>
-              <div style="opacity:0.85;">Toplam ${questions.length} Soru</div>
-            </div>
-          </div>
-          <div class="ws-ak-table">
-            ${questions
-              .map(
-                (q, idx) => `<div class="ws-ak-cell">
-                  <div class="ws-ak-cell-num">${idx + 1}</div>
-                  <div class="ws-ak-cell-ans">${esc(q.answer || '—')}</div>
-                </div>`
-              )
-              .join('')}
-          </div>`
+      // Answer Key & Student Study Guide Page (2-Column Balanced with Center ARSLANOĞLU Divider!)
+      const topBlock = page.isMainKey
+        ? buildAnswerKeyTopHtml(meta, questions)
         : buildRunningHeaderHtml(meta);
 
-      const solHtml =
-        page.solutionsChunk && page.solutionsChunk.length > 0
-          ? `<div class="ws-ak-solutions-title">${page.isMainKey ? 'Kısa Çözümler ve Açıklamalar' : 'Kısa Çözümler (Devam)'}</div>
-             <div class="ws-ak-solutions-grid">
-               ${page.solutionsChunk
-                 .map(
-                   (item) => `<div class="ws-ak-sol-item">
-                     <strong>${item.number}. (${esc(item.answer)}):</strong> ${esc(item.solution)}
-                   </div>`
-                 )
-                 .join('')}
-             </div>`
-          : '';
+      const hasStudyCols = (page.left && page.left.length > 0) || (page.right && page.right.length > 0);
+      const bodyBlock = hasStudyCols
+        ? `<div class="ws-columns-body">
+            <div class="ws-col">${(page.left || []).map((it) => buildStudyCardHtml(it.q, it.index)).join('')}</div>
+            ${buildGutterHtml()}
+            <div class="ws-col">${(page.right || []).map((it) => buildStudyCardHtml(it.q, it.index)).join('')}</div>
+          </div>`
+        : `<div style="flex:1; position:relative; z-index:2;">
+            <div class="ws-eval-box">
+              <strong>Öğrenci Öz Değerlendirme ve Çalışma Notları</strong>
+              <div class="ws-eval-grid">
+                <div class="ws-eval-slot">Doğru<br><span style="font-size:16px; color:#94a3b8;">.....</span></div>
+                <div class="ws-eval-slot">Yanlış<br><span style="font-size:16px; color:#94a3b8;">.....</span></div>
+                <div class="ws-eval-slot">Boş<br><span style="font-size:16px; color:#94a3b8;">.....</span></div>
+                <div class="ws-eval-slot">Başarı %<br><span style="font-size:16px; color:#94a3b8;">.....</span></div>
+              </div>
+              <div style="margin-top:12px; font-weight:700;">Tekrar Edilmesi Gereken Konular / Öğretmen Notu:</div>
+              <div style="border-bottom:1px dotted #94a3b8; height:24px;"></div>
+              <div style="border-bottom:1px dotted #94a3b8; height:24px;"></div>
+              <div style="border-bottom:1px dotted #94a3b8; height:24px;"></div>
+            </div>
+          </div>`;
 
-      return `<section class="${cls}" data-page="${pageNum}">
+      return `<section class="${cls}" data-page="${pageNum}" data-page-type="answerKey">
         ${watermark}
-        <div class="ws-ak-body">
-          ${keyGridHtml}
-          ${solHtml}
-        </div>
+        ${topBlock}
+        ${bodyBlock}
         ${footer}
       </section>`;
     });

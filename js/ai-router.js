@@ -485,6 +485,54 @@ window.ArslanogluAI = (() => {
     return questions;
   }
 
+  // ---------- Automatic Bounding-Box Cropper for Figures/Diagrams/Graphs ----------
+  function cropNormalizedBox(imageDataUrl, box) {
+    return new Promise((resolve) => {
+      if (!imageDataUrl || !Array.isArray(box) || box.length !== 4) return resolve('');
+      const nums = box.map((n) => Number(n));
+      if (nums.some((n) => !Number.isFinite(n))) return resolve('');
+
+      // Support either 0..1000 or 0..1 normalized coordinates
+      const scaleMax = Math.max(...nums) <= 1.05 ? 1 : 1000;
+      let [ymin, xmin, ymax, xmax] = nums.map((n) => Math.max(0, Math.min(1, n / scaleMax)));
+      if (ymax <= ymin || xmax <= xmin) return resolve('');
+
+      const bw = xmax - xmin;
+      const bh = ymax - ymin;
+      // Ignore tiny noise or full-page boxes
+      if (bw < 0.05 || bh < 0.04 || (bw > 0.92 && bh > 0.85)) return resolve('');
+
+      // Add gentle 1.5% breathing padding so graph axes & labels never clip
+      xmin = Math.max(0, xmin - 0.015);
+      ymin = Math.max(0, ymin - 0.015);
+      xmax = Math.min(1, xmax + 0.015);
+      ymax = Math.min(1, ymax + 0.015);
+
+      const img = new Image();
+      img.onerror = () => resolve('');
+      img.onload = () => {
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+        const sx = Math.round(xmin * iw);
+        const sy = Math.round(ymin * ih);
+        const sw = Math.max(24, Math.round((xmax - xmin) * iw));
+        const sh = Math.max(24, Math.round((ymax - ymin) * ih));
+
+        const maxOut = 900;
+        const ratio = sw > maxOut ? maxOut / sw : 1;
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.round(sw * ratio);
+        canvas.height = Math.round(sh * ratio);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+        ctx.drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/jpeg', 0.9));
+      };
+      img.src = imageDataUrl;
+    });
+  }
+
   // ---------- High-Level Capabilities ----------
   async function generateQuestions({
     subject,
@@ -502,7 +550,7 @@ window.ArslanogluAI = (() => {
       ? '{"A": "...", "B": "...", "C": "...", "D": "...", "E": "..."}'
       : '{"A": "...", "B": "...", "C": "...", "D": "..."}';
 
-    const prompt = `Sen Türkiye MEB müfredatına ve ÖSYM/LGS soru standartlarına tam hakim, deneyimli bir soru yazarısın.
+    const prompt = `Sen Türkiye MEB müfredatına ve ÖSYM/LGS soru standartlarına tam hakim, deneyimli bir öğretmen ve soru yazarısın.
 
 Aşağıdaki kriterlere göre TAM ${count} adet özgün, bilimsel olarak doğru, imla ve noktalama kurallarına uygun çoktan seçmeli Türkçe soru hazırla:
 - Ders: ${subject}
@@ -517,7 +565,7 @@ Kurallar:
 2. Doğru cevapları şıklara (${optKeys}) dengeli dağıt.
 3. Paragraf veya I-II-III öncülleri "passage" alanına; soru cümlesini "stem" alanına koy. Paragraf yoksa "passage" boş "" olsun.
 4. Şıkların başına tekrar "A)" yazma.
-5. ${includeAnswers ? 'Her soru için doğru şıkkı ("answer") ve 1-2 cümlelik net Türkçe açıklamayı ("solution") doldur.' : '"answer" ve "solution" alanlarını boş "" bırak.'}
+5. ${includeAnswers ? 'Her soru için doğru şıkkı ("answer"), konu/kazanım başlığını ("topicTag"), öğrenciye konuyu öğreten 2 cümlelik ders notunu ("conceptNote") ve doğru şıkkın neden doğru / çeldiricilerin neden yanlış olduğunu anlatan adım adım çözümü ("solution") mutlaka doldur.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
 
 Yalnızca şu JSON şemasında yanıt ver:
 {
@@ -527,12 +575,14 @@ Yalnızca şu JSON şemasında yanıt ver:
       "stem": "Soru kökü",
       "options": ${optSchema},
       "answer": "${includeAnswers ? 'A' : ''}",
-      "solution": "${includeAnswers ? 'Kısa çözüm' : ''}"
+      "topicTag": "${includeAnswers ? 'Konu / Kazanım Başlığı' : ''}",
+      "conceptNote": "${includeAnswers ? 'Öğrenciye konuyu hatırlatan kısa ders notu' : ''}",
+      "solution": "${includeAnswers ? 'Adım adım öğretici çözüm ve şık analizi' : ''}"
     }
   ]
 }`;
 
-    const res = await requestAI({ prompt, expectJson: true, temperature: 0.6, onStatus });
+    const res = await requestAI({ prompt, expectJson: true, temperature: 0.55, onStatus });
     const list = Array.isArray(res.data) ? res.data : res.data?.questions;
     if (!Array.isArray(list) || !list.length) {
       throw new Error('Yapay zeka soru listesi oluşturamadı. Konuyu daha açık yazıp tekrar deneyin.');
@@ -577,7 +627,7 @@ Kurallar:
 1. Sorular doğrudan kitap metnindeki kavramlar, örnekler, tanımlar ve bilgilerden çıkarılmalıdır; metin dışı uydurma bilgi olmasın.
 2. Doğru cevapları şıklara (${optKeys}) dengeli dağıt.
 3. Gerekli alıntı/öncülleri "passage", asıl soru cümlesini "stem" alanına koy. Şıkların başına tekrar "A)" yazma.
-4. ${includeAnswers ? 'Her soru için kesin doğru şıkkı ("answer") ve kitaptaki dayanağını belirten kısa çözümü ("solution") yaz.' : '"answer" ve "solution" alanlarını boş "" bırak.'}
+4. ${includeAnswers ? 'Her soru için kesin doğru şıkkı ("answer"), konu başlığını ("topicTag"), kitaptaki bilgiyi öğrenciye ders notu gibi özetleyen "conceptNote" alanını ve adım adım "solution" çözümünü doldur.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
 
 ${sourceText ? `DERS KİTABI İÇERİĞİ (Sayfa ${startPage}-${endPage}):\n"""\n${sourceText.slice(0, 15000)}\n"""` : 'Ders kitabı sayfaları ekli görsellerdedir; görsellerdeki metin ve bilgilerden soruları oluştur.'}
 
@@ -589,7 +639,9 @@ Yalnızca şu JSON formatında yanıt ver:
       "stem": "Soru kökü",
       "options": ${optSchema},
       "answer": "${includeAnswers ? 'A' : ''}",
-      "solution": "${includeAnswers ? 'Kısa çözüm' : ''}"
+      "topicTag": "${includeAnswers ? 'Konu Başlığı' : ''}",
+      "conceptNote": "${includeAnswers ? 'Öğrenciye konuyu özetleyen ders notu' : ''}",
+      "solution": "${includeAnswers ? 'Adım adım çözüm açıklaması' : ''}"
     }
   ]
 }`;
@@ -599,7 +651,7 @@ Yalnızca şu JSON formatında yanıt ver:
         prompt: buildPrompt(finalText),
         images: imagesToSend,
         expectJson: true,
-        temperature: 0.55,
+        temperature: 0.5,
         onStatus
       });
       const list = Array.isArray(res.data) ? res.data : res.data?.questions;
@@ -623,7 +675,7 @@ Yalnızca şu JSON formatında yanıt ver:
           prompt: buildPrompt(ocrCombined),
           images: [],
           expectJson: true,
-          temperature: 0.55,
+          temperature: 0.5,
           onStatus
         });
         const list = Array.isArray(res.data) ? res.data : res.data?.questions;
@@ -653,25 +705,38 @@ Yalnızca şu JSON formatında yanıt ver:
     for (let i = 0; i < pages.length; i++) {
       const page = pages[i];
       const pageLabel = `Sayfa ${i + 1}/${pages.length}`;
-      if (onStatus) onStatus(`${pageLabel} analiz ediliyor (tüm sorular taranıyor)...`);
+      if (onStatus) onStatus(`${pageLabel} derinlemesine taranıyor (paragraflar, öncüller, grafik ve şekiller)...`);
 
-      const visionPrompt = `Bu soru sayfasındaki TÜM çoktan seçmeli soruları EKSİKSİZ tara ve yapılandırılmış JSON dizisi olarak çıkar.
+      const visionPrompt = `Bu test/soru sayfasındaki TÜM çoktan seçmeli soruları KELİMESİ KELİMESİNE ve EKSİKSİZ tara.
 
-ÇOK ÖNEMLİ TARAMA KURALLARI:
-1. Sayfada 2 sütun varsa önce SOL SÜTUNDAKİ tüm soruları yukarıdan aşağıya, ardından SAĞ SÜTUNDAKİ tüm soruları yukarıdan aşağıya sırayla al. HİÇBİR SORUYU ATLAMA!
-2. Kaynak kitabın üst başlığını, yayınevi filigranını, sayfa numarasını veya öğrenci karalamalarını metne dahil etme — sorular bizim kendi kurumsal taslağımızda yeniden dizayn edilecek.
-3. Paragraf, şiir, diyalog veya I-II-III öncülleri "passage" alanına; asıl soru cümlesini "stem" alanına yerleştir.
-4. Şıkları (${optKeys} — sayfada 5 şık varsa E şıkkını da mutlaka ekle) eksiksiz al; şık metinlerinin başına tekrar "A)" yazma.
-5. ${includeAnswers ? 'Her soruyu dikkatlice çözerek kesin doğru şıkkı "answer" ve 1 cümlelik çözümünü "solution" alanına yaz.' : '"answer" ve "solution" alanlarını boş "" bırak.'}
+ÇOK ÖNEMLİ KURALLAR (HİÇBİR PARÇAYI ATLA veya ÖZETLEME YAPMA!):
+1. Sayfada 2 sütun varsa önce SOL SÜTUNDAKİ tüm soruları yukarıdan aşağıya, ardından SAĞ SÜTUNDAKİ tüm soruları yukarıdan aşağıya sırayla al.
+2. ASLA ÖZETLEME VEYA KISALTMA YAPMA:
+   - Sorunun üstündeki TÜM paragrafı, okuma parçasını, şiiri, diyalogu, tablo metnini, kutu içi bilgiyi ve I., II., III. (veya 1., 2., 3.) öncüllerini KELİMESİ KELİMESİNE ve satır düzenini koruyarak "passage" alanına yaz!
+   - Asıl soru cümlesini ("Buna göre...", "Yukarıdaki grafiğe göre...", "Aşağıdakilerden hangisi...") KELİMESİ KELİMESİNE "stem" alanına yaz!
+   - Tüm şıkları (${optKeys} — 5 şık varsa E şıkkını da mutlaka ekle) KELİMESİ KELİMESİNE al; başına tekrar "A)" yazma.
+3. GÖRSEL / ŞEKİL / GRAFİK / HARİTA / RESİM ALGILAMA:
+   - Eğer sorunun içinde bir resim, şekil, grafik, şema, harita, geometri çizimi veya görsel tablo varsa:
+     * "hasVisual": true yap.
+     * "visualBox": [ymin, xmin, ymax, xmax] olarak (0 ile 1000 arasında normalize koordinatlarla) YALNIZCA o şeklin/grafiğin/resmin sayfa üzerindeki konumunu ver (ör. sol üstteki grafik için [120, 40, 360, 470]).
+     * "visualDescription": O görselde/grafikte görünen tüm sayısal değerleri, etiketleri ve şekil bilgisini kısa ve kesin biçimde yaz.
+   - Görsel/şekil yoksa "hasVisual": false, "visualBox": null, "visualDescription": "" yap.
+4. Kaynak kitabın dış başlığını, yayınevi filigranını, sayfa numarasını veya kalem karalamalarını metne karıştırma.
+5. ${includeAnswers ? 'Her soruyu dikkatlice çözerek kesin doğru şıkkı ("answer"), konu başlığını ("topicTag"), öğrenciye konuyu anlatan ders notunu ("conceptNote") ve adım adım çözümü ("solution") yaz.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
 
 Yalnızca şu JSON şemasında yanıt ver:
 {
   "questions": [
     {
-      "passage": "",
-      "stem": "Soru kökü",
+      "passage": "Varsa tam paragraf, alıntı, tablo metni ve I-II-III öncülleri (kelimesi kelimesine)",
+      "stem": "Tam soru kökü (kelimesi kelimesine)",
+      "hasVisual": false,
+      "visualBox": null,
+      "visualDescription": "",
       "options": {"A": "", "B": "", "C": "", "D": ""},
       "answer": "",
+      "topicTag": "",
+      "conceptNote": "",
       "solution": ""
     }
   ]
@@ -683,7 +748,7 @@ Yalnızca şu JSON şemasında yanıt ver:
           prompt: visionPrompt,
           images: page.imageDataUrl ? [page.imageDataUrl] : [],
           expectJson: true,
-          temperature: 0.15,
+          temperature: 0.1,
           onStatus: (m) => onStatus && onStatus(`${pageLabel}: ${m}`)
         });
         usedProvider = res.provider;
@@ -701,9 +766,9 @@ Yalnızca şu JSON şemasında yanıt ver:
           if (rawText.length >= 30) {
             try {
               const textPrompt = `Aşağıda bir test/soru bankası sayfasından okunan ham metin bulunmaktadır.
-Bu metindeki TÜM çoktan seçmeli soruları eksiksiz ayrıştır, OCR yazım hatalarını düzelt ve JSON formatına dönüştür.
-Şık sayısı: ${optionCount} (${optKeys}). Şık metinlerinin başına tekrar "A)" yazma.
-${includeAnswers ? 'Her sorunun doğru cevabını ("answer") ve kısa çözümünü ("solution") belirle.' : '"answer" ve "solution" alanlarını boş "" bırak.'}
+Bu metindeki TÜM çoktan seçmeli soruları KELİMESİ KELİMESİNE ayrıştır; paragrafları ve I-II-III öncüllerini asla silmeden "passage" alanına, soru cümlesini "stem" alanına koy.
+Şık sayısı: ${optionCount} (${optKeys}). Şıkların başına tekrar "A)" yazma.
+${includeAnswers ? 'Her sorunun doğru cevabını ("answer"), konu notunu ("conceptNote") ve adım adım çözümünü ("solution") yaz.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
 
 HAM SAYFA METNİ:
 """
@@ -711,13 +776,13 @@ ${rawText.slice(0, 14000)}
 """
 
 Yalnızca şu JSON formatında yanıt ver:
-{"questions":[{"passage":"","stem":"","options":{"A":"","B":"","C":"","D":""},"answer":"","solution":""}]}`;
+{"questions":[{"passage":"","stem":"","hasVisual":false,"visualBox":null,"visualDescription":"","options":{"A":"","B":"","C":"","D":""},"answer":"","topicTag":"","conceptNote":"","solution":""}]}`;
 
               const res2 = await requestAI({
                 prompt: textPrompt,
                 images: [],
                 expectJson: true,
-                temperature: 0.15,
+                temperature: 0.1,
                 onStatus: (m) => onStatus && onStatus(`${pageLabel}: ${m}`)
               });
               usedProvider = `Yerel Türkçe OCR + ${res2.provider}`;
@@ -740,7 +805,19 @@ Yalnızca şu JSON formatında yanıt ver:
         }
       }
 
+      // Auto-crop detected figures/graphs/diagrams from the original high-res photo!
       if (pageQuestions.length) {
+        for (let qIdx = 0; qIdx < pageQuestions.length; qIdx++) {
+          const pq = pageQuestions[qIdx];
+          if (page.imageDataUrl) {
+            pq.sourcePageDataUrl = page.imageDataUrl;
+            if (pq.hasVisual && Array.isArray(pq.visualBox) && pq.visualBox.length === 4) {
+              if (onStatus) onStatus(`${pageLabel}: Soru ${qIdx + 1} görseli/grafiği otomatik kırpılıyor...`);
+              const cropped = await cropNormalizedBox(page.imageDataUrl, pq.visualBox);
+              if (cropped) pq.imageDataUrl = cropped;
+            }
+          }
+        }
         allExtracted.push(...pageQuestions);
         if (onStatus) onStatus(`${pageLabel} tamamlandı → toplam ${allExtracted.length} soru çıkarıldı.`);
       }
@@ -760,44 +837,104 @@ Yalnızca şu JSON formatında yanıt ver:
     return res.questions;
   }
 
-  async function generateAnswerKey({ questions, includeSolutions = false, onStatus }) {
+  // Pedagogical Student-Study-Note Answer Key Generator (processed in accurate focused batches!)
+  async function generateAnswerKey({ questions, includeSolutions = true, targetIndices = null, onStatus }) {
     if (!questions || !questions.length) {
       throw new Error('Cevap anahtarı oluşturmak için önce en az bir soru ekleyin.');
     }
 
-    let textBlock = `Aşağıda numaralanmış ${questions.length} adet çoktan seçmeli soru bulunmaktadır. Her soruyu dikkatlice çöz, kesin doğru şıkkı belirle${includeSolutions ? ' ve her soru için 1-2 cümlelik net Türkçe çözüm açıklaması yaz' : ''}.\n\n`;
-    const images = [];
+    const indices = Array.isArray(targetIndices) && targetIndices.length
+      ? targetIndices
+      : questions.map((_, i) => i);
 
-    questions.forEach((q, idx) => {
-      const num = idx + 1;
-      textBlock += `--- SORU ${num} ---\n`;
-      if (q.passage) textBlock += `Metin/Öncül: ${q.passage}\n`;
-      if (q.stem) textBlock += `Soru: ${q.stem}\n`;
-      if (q.imageDataUrl) {
-        textBlock += `[Bu soru için ekli görsel #${images.length + 1} verilmiştir.]\n`;
-        images.push(q.imageDataUrl);
+    const batchSize = 3; // Small focused batches prevent rushing & hallucinations!
+    const allAnswers = [];
+    let lastProv = '';
+
+    for (let b = 0; b < indices.length; b += batchSize) {
+      const batchIndices = indices.slice(b, b + batchSize);
+      const batchNum = Math.floor(b / batchSize) + 1;
+      const totalBatches = Math.ceil(indices.length / batchSize);
+      if (onStatus) {
+        onStatus(`Konu anlatımlı cevap anahtarı hazırlanıyor (Grup ${batchNum}/${totalBatches} • Soru ${batchIndices[0] + 1}-${batchIndices[batchIndices.length - 1] + 1})...`);
       }
-      const keys = Object.keys(q.options || {}).filter((k) => q.options[k]);
-      keys.forEach((k) => {
-        textBlock += `${k}) ${q.options[k]}\n`;
-      });
-      textBlock += '\n';
-    });
 
-    textBlock += `Yalnızca şu JSON formatında yanıt ver:
+      let textBlock = `Sen öğrencilerine konuyu sevdirerek ve eksiksiz öğreten, branşında çok titiz bir Türk öğretmenisin.
+Görevin: Aşağıdaki ${batchIndices.length} soruyu HİÇ HATA YAPMADAN çözmek ve cevap anahtarını **öğrencinin çalışma sonrası okuyup konuyu öğrenebileceği bir DERS NOTU & ÇÖZÜM REHBERİ** olarak hazırlamak.
+
+DOĞRULUK VE ÖĞRETİCİLİK KURALLARI (ÇOK ÖNEMLİ!):
+1. Önce her sorunun paragrafını, öncüllerini (I-II-III), görsel açıklamasını ve TÜM şıklarını (A, B, C, D, varsa E) dikkatle analiz et.
+2. Sakın tahmin yapma veya uydurma bilgi ekleme! Seçtiğin "answer" harfi, çözümde açıkladığın doğru seçenekle %100 aynı harf olmalıdır.
+3. Her soru için mutlaka şu 4 alanı doldur:
+   - "topicTag": Sorunun ait olduğu kısa konu/kazanım adı (ör. "Eksen Eğikliği ve Mevsimler", "Cümlede Neden-Sonuç").
+   - "conceptNote": **Öğrenciye Konu Özeti / Ders Notu** (2-3 net, öğretici cümleyle bu soruyu çözmek için bilinmesi gereken temel kuralı/kavramı anlat; öğrenci bunu okuyunca konuyu kavramalı!).
+   - "solution": **Adım Adım Çözüm ve Şık Analizi** (Doğru şıkkın neden doğru olduğunu ve diğer önemli şıkların neden yanlış olduğunu net, anlaşılır ve doğru Türkçe ile açıkla).
+   - "answer": Kesin doğru şık harfi (yalnızca tek büyük harf: "A", "B", "C", "D" veya "E").
+
+SORULAR:
+`;
+
+      const images = [];
+      batchIndices.forEach((qIdx) => {
+        const q = questions[qIdx];
+        const num = qIdx + 1;
+        textBlock += `\n=== SORU ${num} ===\n`;
+        if (q.passage) textBlock += `Paragraf / Öncüller:\n${q.passage}\n`;
+        if (q.visualDescription) textBlock += `Görsel / Grafik Bilgisi: ${q.visualDescription}\n`;
+        if (q.imageDataUrl) {
+          images.push(q.imageDataUrl);
+          textBlock += `[Ekli Görsel #${images.length} bu soruya aittir; çözümü görsele bakarak doğrula.]\n`;
+        }
+        if (q.stem) textBlock += `Soru Kökü: ${q.stem}\n`;
+        const keys = ['A', 'B', 'C', 'D', 'E'].filter((k) => q.options && q.options[k]);
+        keys.forEach((k) => {
+          textBlock += `${k}) ${q.options[k]}\n`;
+        });
+      });
+
+      textBlock += `
+Yalnızca şu geçerli JSON formatında yanıt ver (başka metin ekleme):
 {
   "answers": [
-    { "number": 1, "answer": "A", "solution": "${includeSolutions ? 'Kısa çözüm' : ''}" }
+    {
+      "number": ${batchIndices[0] + 1},
+      "answer": "A",
+      "topicTag": "Kısa Konu Başlığı",
+      "conceptNote": "Öğrenciye konuyu öğreten 2-3 cümlelik özet ders notu.",
+      "solution": "Adım adım çözüm: Doğru şıkkın gerekçesi ve diğer şıkların elenme nedeni."
+    }
   ]
 }
-Tüm ${questions.length} soru için 1'den ${questions.length}'e kadar eksiksiz kayıt döndür.`;
+Verilen tüm soru numaraları (${batchIndices.map((i) => i + 1).join(', ')}) için eksiksiz kayıt döndür.`;
 
-    const res = await requestAI({ prompt: textBlock, images, expectJson: true, temperature: 0.15, onStatus });
-    const list = Array.isArray(res.data) ? res.data : res.data?.answers;
-    if (!Array.isArray(list) || !list.length) {
+      const res = await requestAI({
+        prompt: textBlock,
+        images,
+        expectJson: true,
+        temperature: 0.1,
+        onStatus: (m) => onStatus && onStatus(`Grup ${batchNum}/${totalBatches}: ${m}`)
+      });
+      lastProv = res.provider;
+      const list = Array.isArray(res.data) ? res.data : res.data?.answers;
+      if (Array.isArray(list)) {
+        list.forEach((item, localIdx) => {
+          const num = parseInt(item.number, 10) || (batchIndices[localIdx] + 1);
+          const ans = String(item.answer || '').trim().toUpperCase().replace(/[^A-E]/g, '').slice(0, 1);
+          allAnswers.push({
+            number: num,
+            answer: ['A', 'B', 'C', 'D', 'E'].includes(ans) ? ans : '',
+            topicTag: String(item.topicTag || '').trim(),
+            conceptNote: String(item.conceptNote || '').trim(),
+            solution: includeSolutions ? String(item.solution || '').trim() : ''
+          });
+        });
+      }
+    }
+
+    if (!allAnswers.length) {
       throw new Error('Cevap anahtarı yanıtı alınamadı.');
     }
-    return { answers: list, provider: res.provider };
+    return { answers: allAnswers, provider: lastProv || lastProviderUsed };
   }
 
   async function extractAnswerKeyFromImage({ imageDataUrl, questionCount, onStatus }) {

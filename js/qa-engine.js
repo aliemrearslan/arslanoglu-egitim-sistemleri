@@ -131,6 +131,16 @@ window.ArslanogluQA = (() => {
           message: `Soru ${num}: Cevap anahtarı henüz belirlenmemiş.`
         });
       }
+
+      if (meta.answerKeyPlacement !== 'none' && meta.includeSolutions && (!q.solution || !q.conceptNote)) {
+        issues.push({
+          category: 'answerKey',
+          severity: 'warning',
+          questionIndex: idx,
+          code: 'MISSING_STUDY_NOTE',
+          message: `Soru ${num}: Öğrenci konu özeti / çözüm rehberi henüz tamamlanmamış.`
+        });
+      }
     });
 
     return issues;
@@ -158,8 +168,9 @@ window.ArslanogluQA = (() => {
 
       sheets.forEach((sheet, sIdx) => {
         const pageNum = sIdx + 1;
+        const isAnswerPage = sheet.dataset.pageType === 'answerKey';
         const body = sheet.querySelector('.ws-columns-body');
-        if (!body) return; // Answer key page
+        if (!body) return;
 
         const bodyRect = body.getBoundingClientRect();
         const footer = sheet.querySelector('.ws-footer');
@@ -169,12 +180,12 @@ window.ArslanogluQA = (() => {
         cols.forEach((col, cIdx) => {
           const colName = cIdx === 0 ? 'Sol Sütun' : 'Sağ Sütun';
           const colRect = col.getBoundingClientRect();
-          const qCards = Array.from(col.querySelectorAll('.ws-q'));
+          const cards = Array.from(col.querySelectorAll(isAnswerPage ? '.ws-study-card' : '.ws-q'));
 
-          qCards.forEach((qEl) => {
-            const qIdx = parseInt(qEl.dataset.qIndex, 10);
+          cards.forEach((qEl) => {
+            const qIdx = parseInt(isAnswerPage ? qEl.dataset.akIndex : qEl.dataset.qIndex, 10);
             const qNum = qIdx + 1;
-            seenQuestionIndices.add(qIdx);
+            if (!isAnswerPage) seenQuestionIndices.add(qIdx);
             const qRect = qEl.getBoundingClientRect();
 
             // Check vertical overflow / clipping past column body or into footer
@@ -184,33 +195,33 @@ window.ArslanogluQA = (() => {
                 severity: 'error',
                 questionIndex: qIdx,
                 code: 'VERTICAL_OVERFLOW',
-                message: `Sayfa ${pageNum} (${colName}) — Soru ${qNum}: Soru metni veya şıklar alt sınırdan taşıyor.`
+                message: `Sayfa ${pageNum} (${colName}) — ${isAnswerPage ? 'Çözüm' : 'Soru'} ${qNum}: Metin alt sınırdan taşıyor.`
               });
             }
 
-            // Check every option visibility inside the page bounds
-            const opts = Array.from(qEl.querySelectorAll('.ws-opt'));
-            opts.forEach((optEl) => {
-              const oRect = optEl.getBoundingClientRect();
-              if (oRect.bottom > bodyRect.bottom + 2) {
-                issues.push({
-                  category: 'layout',
-                  severity: 'error',
-                  questionIndex: qIdx,
-                  code: 'OPTION_CLIPPED',
-                  message: `Sayfa ${pageNum} (${colName}) — Soru ${qNum}: Bir şık sayfa dışına kayıyor.`
-                });
-              }
-            });
+            if (!isAnswerPage) {
+              const opts = Array.from(qEl.querySelectorAll('.ws-opt'));
+              opts.forEach((optEl) => {
+                const oRect = optEl.getBoundingClientRect();
+                if (oRect.bottom > bodyRect.bottom + 2) {
+                  issues.push({
+                    category: 'layout',
+                    severity: 'error',
+                    questionIndex: qIdx,
+                    code: 'OPTION_CLIPPED',
+                    message: `Sayfa ${pageNum} (${colName}) — Soru ${qNum}: Bir şık sayfa dışına kayıyor.`
+                  });
+                }
+              });
+            }
 
-            // Check horizontal overflow into the center Arslanoğlu divider
             if (qEl.scrollWidth > colRect.width + 4) {
               issues.push({
                 category: 'layout',
                 severity: 'error',
                 questionIndex: qIdx,
                 code: 'HORIZONTAL_OVERFLOW',
-                message: `Sayfa ${pageNum} (${colName}) — Soru ${qNum}: Metin veya görsel sütun genişliğini aşıp orta şeride taşıyor.`
+                message: `Sayfa ${pageNum} (${colName}) — ${isAnswerPage ? 'Çözüm' : 'Soru'} ${qNum}: Metin veya görsel sütun genişliğini aşıp orta şeride taşıyor.`
               });
             }
           });
@@ -413,7 +424,39 @@ window.ArslanogluQA = (() => {
         }
       }
 
-      // B) Auto-fill missing answers if answerKey is enabled and only MISSING_ANSWER warnings exist (optional only when requested? No — leave teacher manual choice intact unless user triggers AI Answer Key, just report cleanly!)
+      // B) Auto-complete missing answers & pedagogical student study notes when QA runs with AI enabled!
+      if (allowAiRepair && AI && state.meta.answerKeyPlacement !== 'none') {
+        const missingAkIndices = [];
+        const curQs = Store.getState().questions;
+        curQs.forEach((q, idx) => {
+          const needsAns = !q.answer;
+          const needsNotes = state.meta.includeSolutions && (!q.solution || !q.conceptNote);
+          if (needsAns || needsNotes) missingAkIndices.push(idx);
+        });
+
+        if (missingAkIndices.length > 0) {
+          if (onProgress) {
+            onProgress(`Tur ${round}: ${missingAkIndices.length} soru için konu anlatımlı cevap anahtarı otomatik tamamlanıyor...`);
+          }
+          try {
+            const akRes = await AI.generateAnswerKey({
+              questions: curQs,
+              includeSolutions: Boolean(state.meta.includeSolutions),
+              targetIndices: missingAkIndices,
+              onStatus: onProgress
+            });
+            if (akRes?.answers?.length) {
+              Store.applyBulkAnswers(akRes.answers);
+              actionsLog.push(
+                `Tur ${round}: ${akRes.answers.length} sorunun eksik cevap anahtarı ve öğrenci konu anlatım notları otomatik tamamlandı (${akRes.provider}).`
+              );
+              madeProgress = true;
+            }
+          } catch (err) {
+            actionsLog.push(`Tur ${round}: Cevap anahtarı otomatik tamamlama uyarısı (${err.message}).`);
+          }
+        }
+      }
 
       // C) Auto-optimize A4 Page Distribution & Overflow (zero-cut / zero-orphan)
       const hasOverflow = errors.some((i) => i.code === 'VERTICAL_OVERFLOW' || i.code === 'OPTION_CLIPPED');

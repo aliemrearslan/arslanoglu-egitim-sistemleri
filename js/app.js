@@ -15,6 +15,7 @@
   const $$ = (sel) => Array.from(document.querySelectorAll(sel));
 
   let uploadedPages = []; // { imageDataUrl, text? }[]
+  let cropTargetQuestionId = null; // When cropping a diagram/graph directly onto an existing extracted question
   let selectedBookId = null;
   let selectedBookFull = null;
   let manualImgDataUrl = '';
@@ -254,6 +255,15 @@
           </div>
           ${q.passage ? `<div style="font-size:12.5px; color:#334155; background:#f8fafc; padding:6px 8px; border-left:3px solid var(--gold); border-radius:4px; margin-bottom:6px; white-space:pre-line;">${escHtml(q.passage)}</div>` : ''}
           ${q.imageDataUrl ? `<img class="q-item-img" src="${q.imageDataUrl}" alt="Soru ${idx + 1}">` : ''}
+          ${
+            q.sourcePageDataUrl
+              ? `<div style="margin-bottom:6px;">
+                  <button type="button" class="btn btn-outline btn-sm" data-crop-for-q="${q.id}">
+                    ✂️ ${q.imageDataUrl ? 'Şekli/Grafiği Yeniden Kırp' : 'Fotoğraftan Şekil / Grafik Kırp & Ekle'}
+                  </button>
+                </div>`
+              : ''
+          }
           ${q.stem ? `<p class="q-item-stem">${escHtml(q.stem)}</p>` : ''}
           ${
             optKeys.length
@@ -268,7 +278,15 @@
                 </div>`
               : ''
           }
-          ${q.solution ? `<div class="q-item-sol"><strong>Çözüm:</strong> ${escHtml(q.solution)}</div>` : ''}
+          ${
+            q.conceptNote || q.solution
+              ? `<div class="q-item-sol">
+                  ${q.topicTag ? `<div style="font-weight:800; color:var(--obsidian); margin-bottom:3px;">📌 ${escHtml(q.topicTag)}</div>` : ''}
+                  ${q.conceptNote ? `<div style="margin-bottom:4px;"><strong>Konu Notu:</strong> ${escHtml(q.conceptNote)}</div>` : ''}
+                  ${q.solution ? `<div><strong>Çözüm:</strong> ${escHtml(q.solution)}</div>` : ''}
+                </div>`
+              : ''
+          }
         </div>`;
       })
       .join('');
@@ -896,7 +914,9 @@
         const idx = parseInt(cropBtn.dataset.cropIdx, 10);
         const page = uploadedPages[idx];
         if (!page) return;
+        cropTargetQuestionId = null;
         $('#crop-answer').value = '';
+        $('#btn-crop-confirm').textContent = '➕ Kırpılan Görseli Soru Olarak Ekle';
         openModal('modal-crop');
         await Cropper.mount($('#crop-canvas'), page.imageDataUrl);
       }
@@ -907,6 +927,13 @@
     $('#btn-crop-confirm').addEventListener('click', () => {
       const croppedUrl = Cropper.getCroppedDataUrl();
       if (!croppedUrl) return;
+      if (cropTargetQuestionId) {
+        Store.updateQuestion(cropTargetQuestionId, { imageDataUrl: croppedUrl, hasVisual: true });
+        cropTargetQuestionId = null;
+        closeModal('modal-crop');
+        showToast('✅ Kırpılan şekil/grafik soruya eklendi!');
+        return;
+      }
       Store.addQuestions([
         {
           passage: '',
@@ -1135,6 +1162,8 @@
       $('#edit-opt-d').value = q.options?.D || '';
       $('#edit-opt-e').value = q.options?.E || '';
       $('#edit-answer').value = q.answer || '';
+      $('#edit-topic-tag').value = q.topicTag || '';
+      $('#edit-concept-note').value = q.conceptNote || '';
       $('#edit-solution').value = q.solution || '';
       editImgDataUrl = q.imageDataUrl || '';
       $('#edit-img-preview').src = editImgDataUrl;
@@ -1144,7 +1173,19 @@
     }
 
     // Question list item actions
-    $('#question-list-container').addEventListener('click', (e) => {
+    $('#question-list-container').addEventListener('click', async (e) => {
+      const cropForQ = e.target.closest('[data-crop-for-q]');
+      if (cropForQ) {
+        const q = Store.getState().questions.find((x) => x.id === cropForQ.dataset.cropForQ);
+        if (q && q.sourcePageDataUrl) {
+          cropTargetQuestionId = q.id;
+          $('#btn-crop-confirm').textContent = '✅ Kırpılan Şekli / Grafiği Bu Soruya Ekle';
+          openModal('modal-crop');
+          await Cropper.mount($('#crop-canvas'), q.sourcePageDataUrl);
+        }
+        return;
+      }
+
       const up = e.target.closest('[data-move-up]');
       if (up) return Store.moveQuestion(parseInt(up.dataset.moveUp, 10), -1);
 
@@ -1197,6 +1238,8 @@
         imageDataUrl: editImgDataUrl,
         options,
         answer: $('#edit-answer').value,
+        topicTag: $('#edit-topic-tag').value.trim(),
+        conceptNote: $('#edit-concept-note').value.trim(),
         solution: $('#edit-solution').value.trim()
       });
       closeModal('modal-edit-q');

@@ -306,8 +306,8 @@
               </div>
               <div class="form-group full">
                 <label class="check-row">
-                  <input type="checkbox" id="photo-solve-answers">
-                  <span>Tüm soruları çıkarırken yapay zeka ile cevap anahtarını da otomatik hazırla</span>
+                  <input type="checkbox" id="photo-solve-answers" checked>
+                  <span>Soruları çıkarırken öğrenciye konu anlatımlı cevap anahtarını da otomatik hazırla</span>
                 </label>
               </div>
             </div>
@@ -387,14 +387,14 @@
 
           <!-- AI Automatic Answer Key Request Button -->
           <div class="ai-request-box">
-            <h4>✨ Yapay Zekadan Otomatik Cevap Anahtarı Talep Et</h4>
-            <p>Listedeki tüm soruları (görselli sorular dahil) yapay zeka çözerek arka sayfadaki cevap anahtarını otomatik oluşturur.</p>
+            <h4>✨ Konu Anlatımlı Cevap Anahtarı &amp; Öğrenci Ders Notu Hazırla</h4>
+            <p>Soruları küçük gruplar halinde titizlikle çözer; öğrencinin konuyu öğrenebileceği özet ders notu ve adım adım şık analiziyle arka sayfayı tam doldurur.</p>
             <label class="check-row" style="background:rgba(255,255,255,0.1); color:#fff; margin-bottom:10px;">
-              <input type="checkbox" id="ak-ai-with-solutions">
-              <span>Kısa çözüm açıklamaları da eklensin</span>
+              <input type="checkbox" id="ak-ai-with-solutions" checked>
+              <span>Konu özeti (ders notu) ve adım adım öğretici çözümler eklensin</span>
             </label>
             <button class="btn btn-gold btn-block" id="btn-ai-answer-key">
-              🤖 Yapay Zekadan Cevap Anahtarı Hazırla (Talep Et)
+              🤖 Konu Anlatımlı Cevap Anahtarını Hazırla (Talep Et)
             </button>
           </div>
 
@@ -503,7 +503,7 @@
             <label class="check-row"><input type="checkbox" id="meta-student-bar" checked><span>Öğrenci Ad-Soyad şeridi</span></label>
             <label class="check-row"><input type="checkbox" id="meta-show-logo" checked><span>Logo göster</span></label>
             <label class="check-row"><input type="checkbox" id="meta-watermark"><span>Çapraz sayfa filigranı</span></label>
-            <label class="check-row"><input type="checkbox" id="meta-include-sol"><span>Arka sayfada kısa çözümler</span></label>
+            <label class="check-row"><input type="checkbox" id="meta-include-sol" checked><span>Konu anlatımlı çözüm notları</span></label>
           </div>
 
           <div class="btn-row" style="margin-top:10px;">
@@ -721,8 +721,16 @@
           </select>
         </div>
         <div class="form-group full">
-          <label class="field-label" for="edit-solution">Kısa Çözüm</label>
-          <textarea id="edit-solution" rows="2"></textarea>
+          <label class="field-label" for="edit-topic-tag">Konu / Kazanım Başlığı</label>
+          <input type="text" id="edit-topic-tag" placeholder="Örn. Mevsimlerin Oluşumu — Eksen Eğikliği">
+        </div>
+        <div class="form-group full">
+          <label class="field-label" for="edit-concept-note">Öğrenci Konu Özeti / Ders Notu</label>
+          <textarea id="edit-concept-note" rows="2" placeholder="Öğrenciye bu sorudaki konuyu hatırlatan kısa ders notu..."></textarea>
+        </div>
+        <div class="form-group full">
+          <label class="field-label" for="edit-solution">Adım Adım Çözüm ve Şık Analizi</label>
+          <textarea id="edit-solution" rows="3"></textarea>
         </div>
       </div>
       <button class="btn btn-primary btn-block" id="btn-save-edit-q">💾 Değişiklikleri Kaydet</button>

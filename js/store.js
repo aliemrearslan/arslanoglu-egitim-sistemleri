@@ -40,7 +40,7 @@ window.ArslanogluStore = (() => {
       balanceLastPage: true,
       showWatermark: false,
       answerKeyPlacement: 'backPage', // 'backPage' | 'bottomLastPage' | 'none'
-      includeSolutions: false
+      includeSolutions: true
     };
   }
 
@@ -58,7 +58,9 @@ window.ArslanogluStore = (() => {
           D: 'Günlük konuşma dili zamanla yazı dilinin yerini almaktadır.'
         },
         answer: 'B',
-        solution: 'Parçada dilin kültürel hafızayı taşıdığı ve geçmişle gelecek arasında köprü kurduğu vurgulanmaktadır.'
+        topicTag: 'Paragrafta Ana Düşünce',
+        conceptNote: 'Bir paragrafta yazarın okuyucuya iletmek istediği temel mesaja "ana düşünce" denir. Ana düşünce genellikle paragrafın bütününü kapsar ve çoğu zaman son cümlede özetlenir.',
+        solution: 'Parçada dilin kültürel hafızayı taşıdığı ve geçmişle gelecek arasında sağlam bir köprü kurduğu vurgulanmaktadır. Bu nedenle B seçeneği ana düşünceyi tam karşılar; diğer seçenekler metinde yer almayan aşırı genellemeler içerir.'
       },
       {
         id: uid(),
@@ -72,7 +74,9 @@ window.ArslanogluStore = (() => {
           D: 'Yeni açılan sergiyi gezmek üzere arkadaşlarıyla müzeye gitti.'
         },
         answer: 'B',
-        solution: '"Yoğun kar yüzünden" ifadesi yolların kapanmasının nedenini bildirmektedir.'
+        topicTag: 'Cümlede Anlam — Neden-Sonuç',
+        conceptNote: 'Neden-sonuç cümlelerinde eylemin gerçekleşme sebebi de sonucu da gerçekleşmiştir ("-dığı için, yüzünden, nedeniyle"). Amaç-sonuçta ise amaç henüz gerçekleşmemiştir ("-mek için, -mek üzere").',
+        solution: 'B seçeneğinde karın yağması (neden) ve yolların kapanması (sonuç) birlikte gerçekleşmiştir. A ve D amaç-sonuç, C ise koşul-sonuç cümlesidir.'
       },
       {
         id: uid(),
@@ -86,7 +90,9 @@ window.ArslanogluStore = (() => {
           D: 'IV. cümlede önceki yargıların doğurduğu sonuç açıklanmıştır.'
         },
         answer: 'C',
-        solution: 'III. cümlede bulguların tekrar sınanmasından söz edilmektedir; bir karşılaştırma yapılmamıştır.'
+        topicTag: 'Numaralanmış Cümlelerde Anlam',
+        conceptNote: 'Öncüllü sorularda her cümleyi karşılık gelen seçenekle tek tek eşleştirmek gerekir. Karşılaştırma cümlelerinde en az iki varlık veya kavram ortak/farklı yönleriyle kıyaslanır ("daha, en, göre, oysa").',
+        solution: 'III. cümlede bulguların uzmanlarca tekrar sınanmasından söz edilmektedir; herhangi iki kavram arasında karşılaştırma yapılmamıştır. Bu yüzden C söylenemez.'
       },
       {
         id: uid(),
@@ -100,7 +106,9 @@ window.ArslanogluStore = (() => {
           D: 'Yeni kurulan takımda sergilediği performansla kısa sürede göze girdi.'
         },
         answer: 'B',
-        solution: 'B seçeneğinde "göz" sözcüğü masanın çekmecesi anlamında yan anlamlı kullanılmıştır, deyim değildir.'
+        topicTag: 'Sözcükte Anlam — Deyimler',
+        conceptNote: 'Deyimler, en az iki sözcükten oluşan ve genellikle mecaz anlam taşıyan kalıplaşmış söz öbekleridir ("gözü dolmak, gözden kaçmamak, göze girmek"). Yan anlam ise gerçek anlama bağlı somut benzerliktir.',
+        solution: 'B seçeneğinde "masanın gözü" ifadesi çekmece anlamında yan anlamlıdır, deyim değildir. A, C ve D seçeneklerinde "göz" sözcüğü deyim içinde kullanılmıştır.'
       },
       {
         id: uid(),
@@ -114,7 +122,9 @@ window.ArslanogluStore = (() => {
           D: 'Satranç kulübünde spor kulübünden fazla öğrenci vardır.'
         },
         answer: 'B',
-        solution: 'En az öğrenci müzik kulübünde olduğundan, diğer tüm kulüpler (bilim dahil) müzikten fazladır.'
+        topicTag: 'Sözel Mantık ve Muhakeme',
+        conceptNote: 'Sözel mantık sorularında kesin verilen en alt veya en üst sınır ("en az / en çok") çözümün anahtarıdır. Kesinlik sorulan sorularda ihtimal barındıran yargılar elenir.',
+        solution: 'En az öğrenci müzik kulübünde olduğu kesin verildiğine göre diğer tüm kulüpler (bilim kulübü dahil) müzik kulübünden fazladır. Spor ile satranç arasındaki sıralama kesin bilinemediği için A, C ve D kesin değildir.'
       },
       {
         id: uid(),
@@ -128,7 +138,9 @@ window.ArslanogluStore = (() => {
           D: 'Ankara Kalesi, şehrin en eski yerleşim alanlarından biridir.'
         },
         answer: 'C',
-        solution: '"Birkaç" sözcüğü bitişik yazılmalıdır ("bir kaç" yanlıştır).'
+        topicTag: 'Yazım Kuralları — Birleşik Sözcükler',
+        conceptNote: 'Belgisiz sıfat ve zamir olan "birkaç, biraz, birçok, herhangi, hiçbir" sözcükleri TDK kurallarına göre daima bitişik yazılır.',
+        solution: 'C seçeneğinde "bir kaç" ayrı yazıldığı için yazım yanlışı vardır; doğrusu "birkaç" biçiminde bitişik yazılmalıdır.'
       },
       {
         id: uid(),
@@ -142,7 +154,9 @@ window.ArslanogluStore = (() => {
           D: 'Dokunma'
         },
         answer: 'D',
-        solution: 'Güneşin yükselmesi (görme), ekmek kokusu (koklama), eski günlerin anlatılması (işitme) vardır; dokunma yoktur.'
+        topicTag: 'Metinde Duyular',
+        conceptNote: 'Betimleyici metinlerde beş duyudan (görme, işitme, koklama, tatma, dokunma) yararlanılır. Olumsuz soru kökünde ("yararlanılmamıştır") metindeki her ipucunu ilgili duyuyla eşleştirmek gerekir.',
+        solution: 'Güneşin yükselmesi (görme), taze ekmek kokusu (koklama) ve eski günlerin anlatılması (işitme) duyularına yer verilmiştir; dokunma duyusuna ait bir ayrıntı yoktur.'
       },
       {
         id: uid(),
@@ -156,7 +170,9 @@ window.ArslanogluStore = (() => {
           D: 'Kırmızı, mavi ve sarı renkli kartonları masaya dizdi.'
         },
         answer: 'C',
-        solution: 'A, B ve D seçeneklerinde eş görevli sözcükleri ayırırken; C seçeneğinde özneyi vurgulamak için kullanılmıştır.'
+        topicTag: 'Noktalama İşaretleri — Virgül',
+        conceptNote: 'Virgül; (1) eş görevli sözcükleri ayırmak, (2) uzun cümlelerde yüklemden uzak düşen özneyi belirtmek ve (3) sıralı cümleleri ayırmak gibi farklı görevlerde kullanılır.',
+        solution: 'A, B ve D seçeneklerinde virgül eş görevli sözcükleri ayırmıştır. C seçeneğinde ise "Yazar," sözcüğünden sonra gelerek özneyi vurgulama görevinde kullanılmıştır.'
       }
     ];
   }
@@ -218,7 +234,11 @@ window.ArslanogluStore = (() => {
 
   function persistState() {
     try {
-      localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(state));
+      const compactState = {
+        meta: state.meta,
+        questions: state.questions.map(({ sourcePageDataUrl, ...rest }) => rest)
+      };
+      localStorage.setItem(STORAGE_KEY_STATE, JSON.stringify(compactState));
     } catch (e) {
       console.warn('Depolama sınırı uyarısı:', e);
     }
@@ -284,8 +304,13 @@ window.ArslanogluStore = (() => {
       passage: String(q.passage || '').trim(),
       stem: String(q.stem || '').trim(),
       imageDataUrl: q.imageDataUrl || '',
+      hasVisual: Boolean(q.hasVisual),
+      visualDescription: String(q.visualDescription || '').trim(),
+      sourcePageDataUrl: q.sourcePageDataUrl || '',
       options: cleaned,
       answer: ['A', 'B', 'C', 'D', 'E'].includes(ans) ? ans : '',
+      topicTag: String(q.topicTag || '').trim(),
+      conceptNote: String(q.conceptNote || '').trim(),
       solution: String(q.solution || '').trim()
     };
   }
@@ -342,6 +367,8 @@ window.ArslanogluStore = (() => {
           next[idx] = {
             ...next[idx],
             answer: ['A', 'B', 'C', 'D', 'E'].includes(ans) ? ans : next[idx].answer,
+            topicTag: item.topicTag !== undefined ? String(item.topicTag).trim() : next[idx].topicTag,
+            conceptNote: item.conceptNote !== undefined ? String(item.conceptNote).trim() : next[idx].conceptNote,
             solution: item.solution !== undefined ? String(item.solution).trim() : next[idx].solution
           };
         }
@@ -360,7 +387,7 @@ window.ArslanogluStore = (() => {
   }
 
   function clearAnswers() {
-    state.questions = state.questions.map((q) => ({ ...q, answer: '', solution: '' }));
+    state.questions = state.questions.map((q) => ({ ...q, answer: '', topicTag: '', conceptNote: '', solution: '' }));
     notify();
   }
 

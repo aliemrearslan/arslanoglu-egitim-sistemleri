@@ -424,22 +424,69 @@ window.ArslanogluDocxExporter = (() => {
 
     if (meta.includeSolutions) {
       const sols = questions
-        .map((q, i) => ({ num: i + 1, ans: q.answer || '—', sol: q.solution }))
-        .filter((x) => x.sol);
+        .map((q, i) => ({
+          num: i + 1,
+          ans: q.answer || '—',
+          topic: q.topicTag || '',
+          concept: q.conceptNote || '',
+          sol: q.solution || ''
+        }))
+        .filter((x) => x.sol || x.concept);
       if (sols.length > 0) {
         xml += `<w:p>
           <w:pPr>
-            <w:spacing w:before="240" w:after="100"/>
+            <w:spacing w:before="220" w:after="100"/>
             <w:pBdr><w:bottom w:val="single" w:sz="8" w:space="4" w:color="${colors.accent}"/></w:pBdr>
           </w:pPr>
-          <w:r><w:rPr><w:b/><w:color w:val="${colors.primary}"/><w:sz w:val="22"/></w:rPr><w:t>Kısa Çözümler ve Açıklamalar</w:t></w:r>
+          <w:r><w:rPr><w:b/><w:color w:val="${colors.primary}"/><w:sz w:val="22"/></w:rPr><w:t>Öğrenci Konu Özeti ve Adım Adım Çözüm Rehberi</w:t></w:r>
         </w:p>`;
         sols.forEach((item) => {
-          xml += `<w:p>
-            <w:pPr><w:spacing w:before="40" w:after="60"/><w:keepLines/></w:pPr>
-            <w:r><w:rPr><w:b/><w:color w:val="${colors.primary}"/><w:sz w:val="19"/></w:rPr><w:t xml:space="preserve">${item.num}. (${xmlEsc(item.ans)}): </w:t></w:r>
-            <w:r><w:rPr><w:color w:val="1F2937"/><w:sz w:val="19"/></w:rPr><w:t>${xmlEsc(item.sol)}</w:t></w:r>
-          </w:p>`;
+          const topicTxt = item.topic ? `  •  ${item.topic}` : '';
+          xml += `<w:tbl>
+            <w:tblPr>
+              <w:tblW w:w="10206" w:type="dxa"/>
+              <w:tblBorders>
+                <w:top w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+                <w:left w:val="single" w:sz="18" w:space="0" w:color="${colors.primary}"/>
+                <w:bottom w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+                <w:right w:val="single" w:sz="4" w:space="0" w:color="CBD5E1"/>
+              </w:tblBorders>
+            </w:tblPr>
+            <w:tblGrid><w:gridCol w:w="10206"/></w:tblGrid>
+            <w:tr>
+              <w:trPr><w:cantSplit/></w:trPr>
+              <w:tc>
+                <w:tcPr>
+                  <w:tcW w:w="10206" w:type="dxa"/>
+                  <w:tcMar><w:top w:w="70" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:left w:w="120" w:type="dxa"/><w:right w:w="120" w:type="dxa"/></w:tcMar>
+                </w:tcPr>
+                <w:p>
+                  <w:pPr><w:keepNext/><w:spacing w:before="0" w:after="40"/></w:pPr>
+                  <w:r><w:rPr><w:b/><w:color w:val="${colors.primary}"/><w:sz w:val="20"/></w:rPr><w:t xml:space="preserve">Soru ${item.num}  —  Doğru Cevap: ${xmlEsc(item.ans)}</w:t></w:r>
+                  ${topicTxt ? `<w:r><w:rPr><w:b/><w:color w:val="${colors.accent}"/><w:sz w:val="18"/></w:rPr><w:t>${xmlEsc(topicTxt)}</w:t></w:r>` : ''}
+                </w:p>
+                ${
+                  item.concept
+                    ? `<w:p>
+                        <w:pPr><w:keepNext/><w:spacing w:before="0" w:after="40"/><w:shd w:val="clear" w:color="auto" w:fill="${colors.soft}"/></w:pPr>
+                        <w:r><w:rPr><w:b/><w:color w:val="${colors.primary}"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Konu Notu: </w:t></w:r>
+                        <w:r><w:rPr><w:color w:val="1E293B"/><w:sz w:val="18"/></w:rPr><w:t>${xmlEsc(item.concept)}</w:t></w:r>
+                      </w:p>`
+                    : ''
+                }
+                ${
+                  item.sol
+                    ? `<w:p>
+                        <w:pPr><w:spacing w:before="0" w:after="0"/></w:pPr>
+                        <w:r><w:rPr><w:b/><w:color w:val="${colors.primary}"/><w:sz w:val="18"/></w:rPr><w:t xml:space="preserve">Adım Adım Çözüm: </w:t></w:r>
+                        <w:r><w:rPr><w:color w:val="1F2937"/><w:sz w:val="18"/></w:rPr><w:t>${xmlEsc(item.sol)}</w:t></w:r>
+                      </w:p>`
+                    : ''
+                }
+              </w:tc>
+            </w:tr>
+          </w:tbl>
+          <w:p><w:pPr><w:spacing w:before="0" w:after="70" w:line="20" w:lineRule="exact"/><w:rPr><w:sz w:val="2"/></w:rPr></w:pPr></w:p>`;
         });
       }
     }

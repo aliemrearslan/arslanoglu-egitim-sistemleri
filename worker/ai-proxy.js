@@ -7,7 +7,7 @@
 //   3. OpenRouter Ücretsiz  (Secret: OPENROUTER_API_KEY — isteğe bağlı)
 //   4. Groq Ücretsiz        (Secret: GROQ_API_KEY — isteğe bağlı)
 //   5. OpenAI               (Secret: OPENAI_API_KEY — isteğe bağlı)
-//   6. Cloudflare Workers AI (GÖMÜLÜ ÜCRETSİZ — HİÇBİR API ANAHTARI GEREKTİRMEZ! Metin + Görsel)
+//   6. Cloudflare Workers AI (GÖMÜLÜ ÜCRETSİZ — Llama 4 Scout / Mistral Small 3.1 24B / Llama 3.3 70B)
 
 const CORS_HEADERS = {
   'Access-Control-Allow-Origin': '*',
@@ -34,33 +34,84 @@ function base64ToUint8Array(b64) {
   return bytes;
 }
 
+function extractWorkerResponseText(res) {
+  const rawVal =
+    res?.response ??
+    res?.choices?.[0]?.message?.content ??
+    res?.description ??
+    '';
+  if (typeof rawVal === 'string') return rawVal.trim();
+  if (rawVal && typeof rawVal === 'object') return JSON.stringify(rawVal).trim();
+  return '';
+}
+
 async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
   if (!env.AI) throw new Error('Workers AI binding (AI) bağlı değil');
 
   const sysMsg = expectJson
-    ? 'Sen Türkiye MEB müfredatına hakim uzman bir eğitim yayıncısısın. Yalnızca geçerli Türkçe JSON nesnesi döndür; başka açıklama veya kod bloğu yazma.'
-    : 'Sen Türkiye MEB müfredatına hakim uzman bir eğitim yayıncısısın. Net ve düzgün Türkçe yanıt ver.';
+    ? 'Sen Türkiye MEB ve ÖSYM müfredatına tam hakim, titiz bir öğretmen ve yayınevi dizgi uzmanısın. Yalnızca geçerli Türkçe JSON nesnesi döndür; başka açıklama veya markdown yazma.'
+    : 'Sen Türkiye MEB ve ÖSYM müfredatına tam hakim, titiz bir öğretmensin. Açık, öğretici ve doğru Türkçe yanıt ver.';
 
   if (images.length > 0) {
-    // Built-in free Vision model on Cloudflare Workers AI
-    const parsed = splitDataUrl(images[0]);
-    if (!parsed) throw new Error('Geçersiz görsel verisi');
-    const imgBytes = Array.from(base64ToUint8Array(parsed.data));
-    const res = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
-      prompt: `${sysMsg}\n\n${prompt}`,
-      image: imgBytes,
-      max_tokens: 3000
-    });
-    const rawVis = res?.response ?? res?.description ?? '';
-    const text = (typeof rawVis === 'string' ? rawVis : JSON.stringify(rawVis)).trim();
-    if (!text || text === '{}' || text === '""') throw new Error('Workers AI Vision boş yanıt döndürdü');
-    return { text, provider: 'Cloudflare Workers AI (Llama 3.2 Vision — Ücretsiz)' };
+    // 1) Modern natively multimodal chat models (far superior Turkish OCR, passages, I-II-III premises, tables & graphs!)
+    const multimodalModels = [
+      { id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Cloudflare AI (Llama 4 Scout Vision — Ücretsiz)' },
+      { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', name: 'Cloudflare AI (Mistral Small 3.1 24B Vision — Ücretsiz)' },
+      { id: '@cf/google/gemma-3-12b-it', name: 'Cloudflare AI (Gemma 3 12B Vision — Ücretsiz)' }
+    ];
+
+    const userContent = [
+      { type: 'text', text: prompt },
+      ...images.map((url) => ({ type: 'image_url', image_url: { url } }))
+    ];
+
+    let lastErr = 'Workers AI Vision yanıt vermedi';
+    for (const m of multimodalModels) {
+      try {
+        const res = await env.AI.run(m.id, {
+          messages: [
+            { role: 'system', content: sysMsg },
+            { role: 'user', content: userContent }
+          ],
+          max_tokens: 4096,
+          temperature: 0.15
+        });
+        const text = extractWorkerResponseText(res);
+        if (text && text !== '{}' && text !== '""') {
+          return { text, provider: m.name };
+        }
+      } catch (e) {
+        lastErr = `${m.id}: ${e.message || String(e)}`;
+      }
+    }
+
+    // Fallback to legacy 11B single-image API
+    try {
+      const parsed = splitDataUrl(images[0]);
+      if (parsed) {
+        const imgBytes = Array.from(base64ToUint8Array(parsed.data));
+        const res = await env.AI.run('@cf/meta/llama-3.2-11b-vision-instruct', {
+          prompt: `${sysMsg}\n\n${prompt}`,
+          image: imgBytes,
+          max_tokens: 3500
+        });
+        const text = extractWorkerResponseText(res);
+        if (text && text !== '{}' && text !== '""') {
+          return { text, provider: 'Cloudflare AI (Llama 3.2 Vision — Ücretsiz)' };
+        }
+      }
+    } catch (e) {
+      lastErr = e.message || String(e);
+    }
+
+    throw new Error(lastErr);
   }
 
-  // Built-in free high-quality Turkish-capable text models on Cloudflare Workers AI
+  // High-reasoning Turkish text models
   const textModels = [
     { id: '@cf/meta/llama-3.3-70b-instruct-fp8-fast', name: 'Cloudflare AI (Llama 3.3 70B — Ücretsiz)' },
-    { id: '@cf/meta/llama-3.1-8b-instruct', name: 'Cloudflare AI (Llama 3.1 8B — Ücretsiz)' }
+    { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', name: 'Cloudflare AI (Mistral Small 3.1 24B — Ücretsiz)' },
+    { id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Cloudflare AI (Llama 4 Scout — Ücretsiz)' }
   ];
 
   let lastErr = 'Workers AI yanıt vermedi';
@@ -71,13 +122,15 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
           { role: 'system', content: sysMsg },
           { role: 'user', content: prompt }
         ],
-        max_tokens: 3500
+        max_tokens: 4096,
+        temperature: 0.25
       });
-      const rawVal = res?.response ?? res?.choices?.[0]?.message?.content ?? '';
-      const text = (typeof rawVal === 'string' ? rawVal : JSON.stringify(rawVal)).trim();
-      if (text && text !== '{}' && text !== '""') return { text, provider: m.name };
+      const text = extractWorkerResponseText(res);
+      if (text && text !== '{}' && text !== '""') {
+        return { text, provider: m.name };
+      }
     } catch (e) {
-      lastErr = e.message || String(e);
+      lastErr = `${m.id}: ${e.message || String(e)}`;
     }
   }
   throw new Error(lastErr);
@@ -101,7 +154,7 @@ export default {
           { id: 'openrouter', name: 'OpenRouter Ücretsiz', priority: 3, serverReady: Boolean(env.OPENROUTER_API_KEY), vision: true },
           { id: 'groq', name: 'Groq Ücretsiz', priority: 4, serverReady: Boolean(env.GROQ_API_KEY), vision: true },
           { id: 'openai', name: 'OpenAI', priority: 5, serverReady: Boolean(env.OPENAI_API_KEY), vision: true },
-          { id: 'free-cloud', name: 'Cloudflare Workers AI (Yerleşik Ücretsiz)', priority: 6, serverReady: Boolean(env.AI), vision: true }
+          { id: 'free-cloud', name: 'Cloudflare Workers AI (Llama 4 Vision + 70B Ücretsiz)', priority: 6, serverReady: Boolean(env.AI), vision: true }
         ]
       });
     }
@@ -115,7 +168,7 @@ export default {
       return jsonRes({ ok: false, error: 'Prompt eksik' }, 400);
     }
 
-    const { prompt, images = [], expectJson = true, temperature = 0.5 } = body;
+    const { prompt, images = [], expectJson = true, temperature = 0.3 } = body;
     const attempts = [];
 
     // 1. Google Gemini (1. Öncelik)
@@ -250,7 +303,7 @@ export default {
       }
     }
 
-    // 6. Cloudflare Workers AI (GÖMÜLÜ ÜCRETSİZ — SIFIR HARİCİ ANAHTAR!)
+    // 6. Cloudflare Workers AI (GÖMÜLÜ ÜCRETSİZ — Llama 4 Scout / Mistral Small 3.1 / Llama 3.3 70B)
     if (env.AI) {
       try {
         const out = await tryCloudflareWorkersAI(env, prompt, images, expectJson);
