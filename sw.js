@@ -1,4 +1,4 @@
-const CACHE_NAME = 'arslanoglu-egitim-v11';
+const CACHE_NAME = 'arslanoglu-egitim-v12';
 const ASSETS = [
   './',
   './index.html',

@@ -989,7 +989,10 @@ textarea {
 .cropper-stage {
   position: relative;
   width: 100%;
-  max-height: 52dvh;
+  max-height: 54dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
   background: #0f172a;
   border-radius: 10px;
@@ -1000,7 +1003,9 @@ textarea {
 
 .cropper-stage canvas {
   display: block;
-  width: 100%;
+  max-width: 100%;
+  max-height: 54dvh;
+  width: auto;
   height: auto;
 }
 
