@@ -688,10 +688,178 @@ Yalnızca şu JSON formatında yanıt ver:
     }
   }
 
+  // ---------- Scanner Contrast Enhancement & 2-Column Auto-Splitter ----------
+  function prepareVisionSlices(imageDataUrl, layoutMode = 'two-col') {
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onerror = () => resolve([{ dataUrl: imageDataUrl, label: 'Tam Sayfa', xOffset: 0, xScale: 1 }]);
+      img.onload = () => {
+        const iw = img.naturalWidth || img.width;
+        const ih = img.naturalHeight || img.height;
+
+        const renderSlice = (sx, sw, maxOutDim = 1500) => {
+          const ratio = Math.min(1, maxOutDim / Math.max(sw, ih));
+          const cw = Math.max(60, Math.round(sw * ratio));
+          const ch = Math.max(60, Math.round(ih * ratio));
+          const canvas = document.createElement('canvas');
+          canvas.width = cw;
+          canvas.height = ch;
+          const ctx = canvas.getContext('2d');
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, cw, ch);
+          try {
+            ctx.filter = 'contrast(1.16) brightness(1.03)';
+          } catch (_) {}
+          ctx.drawImage(img, sx, 0, sw, ih, 0, 0, cw, ch);
+          return canvas.toDataURL('image/jpeg', 0.91);
+        };
+
+        // Only split into Left/Right columns when user chose 2-col AND image isn't a narrow single-column strip
+        if (layoutMode === 'two-col' && iw >= 520 && iw / ih > 0.52) {
+          const leftW = Math.round(iw * 0.52);
+          const rightX = Math.round(iw * 0.48);
+          const rightW = iw - rightX;
+          resolve([
+            { dataUrl: renderSlice(0, leftW, 1550), label: 'Sol Sütun', xOffset: 0, xScale: 0.52 },
+            { dataUrl: renderSlice(rightX, rightW, 1550), label: 'Sağ Sütun', xOffset: 0.48, xScale: 0.52 }
+          ]);
+        } else {
+          resolve([{ dataUrl: renderSlice(0, iw, 1650), label: 'Tam Sayfa', xOffset: 0, xScale: 1 }]);
+        }
+      };
+      img.src = imageDataUrl;
+    });
+  }
+
+  // ---------- Bulletproof Delimited Parser (never breaks on Turkish quotes or newlines!) ----------
+  function parseDelimitedQuestions(rawText, optionCount = 4) {
+    const text = String(rawText || '').replace(/\r/g, '').trim();
+    if (!text) return [];
+
+    // 1) Primary: ===SORU=== delimited blocks
+    if (text.includes('===SORU')) {
+      const blocks = text.split(/===SORU[^=\n]*===/i).map((b) => b.trim()).filter(Boolean);
+      const out = [];
+      for (const blk of blocks) {
+        const readField = (name) => {
+          const re = new RegExp(
+            `(?:^|\\n)\\s*${name}\\s*:\\s*([\\s\\S]*?)(?=\\n\\s*(?:METIN|PARAGRAF|GORSEL_VAR|GORSEL_ACIKLAMA|GORSEL_KUTU|KOK|SORU_KOKU|A|B|C|D|E)\\s*:|$)`,
+            'i'
+          );
+          const m = blk.match(re);
+          return m ? m[1].trim() : '';
+        };
+
+        const passage = (readField('METIN') || readField('PARAGRAF')).replace(/^YOK$/i, '').trim();
+        const stem = (readField('KOK') || readField('SORU_KOKU')).trim();
+        const gorselVarRaw = readField('GORSEL_VAR');
+        const hasVisual = /^evet|true|var$/i.test(gorselVarRaw);
+        const visualDescription = readField('GORSEL_ACIKLAMA').replace(/^YOK$/i, '').trim();
+        const boxRaw = readField('GORSEL_KUTU');
+        let visualBox = null;
+        const boxNums = boxRaw.match(/\d+(?:\.\d+)?/g);
+        if (boxNums && boxNums.length === 4) {
+          visualBox = boxNums.map(Number);
+        }
+
+        const options = {
+          A: readField('A').replace(/^[A]\s*[).]\s*/, '').trim(),
+          B: readField('B').replace(/^[B]\s*[).]\s*/, '').trim(),
+          C: readField('C').replace(/^[C]\s*[).]\s*/, '').trim(),
+          D: readField('D').replace(/^[D]\s*[).]\s*/, '').trim()
+        };
+        const optE = readField('E').replace(/^[E]\s*[).]\s*/, '').trim();
+        if (optE && !/^YOK$/i.test(optE)) options.E = optE;
+
+        const filledOpts = ['A', 'B', 'C', 'D', 'E'].filter((k) => options[k]).length;
+        if ((stem || passage) && filledOpts >= 2) {
+          out.push({
+            passage,
+            stem,
+            hasVisual,
+            visualBox,
+            visualDescription,
+            options,
+            answer: '',
+            topicTag: '',
+            conceptNote: '',
+            solution: ''
+          });
+        }
+      }
+      if (out.length) return out;
+    }
+
+    // 2) Fallback: JSON if model emitted JSON anyway
+    try {
+      const parsed = parseJsonResponse(text);
+      const list = Array.isArray(parsed) ? parsed : parsed?.questions;
+      if (Array.isArray(list) && list.length) return list;
+    } catch (_) {}
+
+    // 3) Fallback: Turkish numbered MCQ parser
+    return parseTurkishMcqText(text, optionCount);
+  }
+
+  // ---------- 2nd-Pass Turkish Spell & Anti-English Proofreader (Llama 3.3 70B) ----------
+  async function proofreadTurkishQuestions(questions, onStatus) {
+    if (!questions || !questions.length) return questions;
+    const cleaned = [];
+    const batchSize = 4;
+
+    for (let i = 0; i < questions.length; i += batchSize) {
+      const slice = questions.slice(i, i + batchSize);
+      if (onStatus) {
+        onStatus(`Türkçe yazım ve karakter denetimi yapılıyor (Soru ${i + 1}-${i + slice.length})...`);
+      }
+      const payload = slice.map((q, idx) => ({
+        idx,
+        passage: q.passage || '',
+        stem: q.stem || '',
+        options: q.options || {}
+      }));
+
+      const prompt = `Sen titiz bir Türkçe TDK redaktörüsün. Aşağıda bir test fotoğrafından OCR ile okunmuş Türkçe sorular var.
+Görevin YALNIZCA OCR kaynaklı bozuk karakterleri, yanlış Türkçe harfleri (ğ, ü, ş, ı, İ, ö, ç) ve OCR sırasında yanlışlıkla karışmış İngilizce/bozuk kelime parçalarını (ör. "basic" -> "basınç", "türkülerlerde" -> "türkülerde") düzeltmektir.
+
+KESİN KURALLAR:
+1. HİÇBİR paragrafı, cümleyi veya I-II-III öncülünü KISALTMA, SİLME veya ÖZETLEME!
+2. Sorunun anlamını ve şıkların sayısını değiştirme; yalnızca bozuk OCR yazımını düzgün Türkçeye çevir.
+3. Yalnızca şu JSON formatında yanıt ver:
+{"fixed":[{"idx":0,"passage":"","stem":"","options":{"A":"","B":"","C":"","D":""}}]}`;
+
+      try {
+        const res = await requestAI({
+          prompt: `${prompt}\n\nSORULAR:\n${JSON.stringify(payload)}`,
+          images: [],
+          expectJson: true,
+          temperature: 0.05
+        });
+        const fixedList = Array.isArray(res.data) ? res.data : res.data?.fixed;
+        if (Array.isArray(fixedList) && fixedList.length === slice.length) {
+          slice.forEach((orig, idx) => {
+            const fx = fixedList.find((x) => x.idx === idx) || fixedList[idx];
+            cleaned.push({
+              ...orig,
+              passage: fx?.passage !== undefined ? String(fx.passage).trim() : orig.passage,
+              stem: fx?.stem !== undefined ? String(fx.stem).trim() : orig.stem,
+              options: fx?.options ? { ...orig.options, ...fx.options } : orig.options
+            });
+          });
+          continue;
+        }
+      } catch (_) {}
+      cleaned.push(...slice);
+    }
+
+    return cleaned;
+  }
+
   async function extractBulkQuestionsFromPages({
     pages,
     optionCount = 4,
     includeAnswers = false,
+    layoutMode = 'two-col',
     onStatus
   }) {
     if (!pages || !pages.length) {
@@ -705,130 +873,135 @@ Yalnızca şu JSON formatında yanıt ver:
     for (let i = 0; i < pages.length; i++) {
       const page = pages[i];
       const pageLabel = `Sayfa ${i + 1}/${pages.length}`;
-      if (onStatus) onStatus(`${pageLabel} derinlemesine taranıyor (paragraflar, öncüller, grafik ve şekiller)...`);
-
-      const visionPrompt = `Bu test/soru sayfasındaki TÜM çoktan seçmeli soruları KELİMESİ KELİMESİNE ve EKSİKSİZ tara.
-
-ÇOK ÖNEMLİ KURALLAR (HİÇBİR PARÇAYI ATLA veya ÖZETLEME YAPMA!):
-1. Sayfada 2 sütun varsa önce SOL SÜTUNDAKİ tüm soruları yukarıdan aşağıya, ardından SAĞ SÜTUNDAKİ tüm soruları yukarıdan aşağıya sırayla al.
-2. ASLA ÖZETLEME VEYA KISALTMA YAPMA:
-   - Sorunun üstündeki TÜM paragrafı, okuma parçasını, şiiri, diyalogu, tablo metnini, kutu içi bilgiyi ve I., II., III. (veya 1., 2., 3.) öncüllerini KELİMESİ KELİMESİNE ve satır düzenini koruyarak "passage" alanına yaz!
-   - Asıl soru cümlesini ("Buna göre...", "Yukarıdaki grafiğe göre...", "Aşağıdakilerden hangisi...") KELİMESİ KELİMESİNE "stem" alanına yaz!
-   - Tüm şıkları (${optKeys} — 5 şık varsa E şıkkını da mutlaka ekle) KELİMESİ KELİMESİNE al; başına tekrar "A)" yazma.
-3. GÖRSEL / ŞEKİL / GRAFİK / HARİTA / RESİM ALGILAMA:
-   - Eğer sorunun içinde bir resim, şekil, grafik, şema, harita, geometri çizimi veya görsel tablo varsa:
-     * "hasVisual": true yap.
-     * "visualBox": [ymin, xmin, ymax, xmax] olarak (0 ile 1000 arasında normalize koordinatlarla) YALNIZCA o şeklin/grafiğin/resmin sayfa üzerindeki konumunu ver (ör. sol üstteki grafik için [120, 40, 360, 470]).
-     * "visualDescription": O görselde/grafikte görünen tüm sayısal değerleri, etiketleri ve şekil bilgisini kısa ve kesin biçimde yaz.
-   - Görsel/şekil yoksa "hasVisual": false, "visualBox": null, "visualDescription": "" yap.
-4. Kaynak kitabın dış başlığını, yayınevi filigranını, sayfa numarasını veya kalem karalamalarını metne karıştırma.
-5. ${includeAnswers ? 'Her soruyu dikkatlice çözerek kesin doğru şıkkı ("answer"), konu başlığını ("topicTag"), öğrenciye konuyu anlatan ders notunu ("conceptNote") ve adım adım çözümü ("solution") yaz.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
-
-Yalnızca şu JSON şemasında yanıt ver:
-{
-  "questions": [
-    {
-      "passage": "Varsa tam paragraf, alıntı, tablo metni ve I-II-III öncülleri (kelimesi kelimesine)",
-      "stem": "Tam soru kökü (kelimesi kelimesine)",
-      "hasVisual": false,
-      "visualBox": null,
-      "visualDescription": "",
-      "options": {"A": "", "B": "", "C": "", "D": ""},
-      "answer": "",
-      "topicTag": "",
-      "conceptNote": "",
-      "solution": ""
-    }
-  ]
-}`;
-
       let pageQuestions = [];
-      try {
-        const res = await requestAI({
-          prompt: visionPrompt,
-          images: page.imageDataUrl ? [page.imageDataUrl] : [],
-          expectJson: true,
-          temperature: 0.1,
-          onStatus: (m) => onStatus && onStatus(`${pageLabel}: ${m}`)
-        });
-        usedProvider = res.provider;
-        const list = Array.isArray(res.data) ? res.data : res.data?.questions;
-        if (Array.isArray(list)) pageQuestions = list;
-      } catch (err) {
-        if (err.needsLocalOcrFallback || !page.imageDataUrl) {
-          let rawText = (page.text || '').trim();
-          if (rawText.length < 60 && page.imageDataUrl) {
-            rawText = await runLocalTurkishOcr(page.imageDataUrl, (m) =>
-              onStatus && onStatus(`${pageLabel}: ${m}`)
-            );
-          }
 
-          if (rawText.length >= 30) {
-            try {
-              const textPrompt = `Aşağıda bir test/soru bankası sayfasından okunan ham metin bulunmaktadır.
-Bu metindeki TÜM çoktan seçmeli soruları KELİMESİ KELİMESİNE ayrıştır; paragrafları ve I-II-III öncüllerini asla silmeden "passage" alanına, soru cümlesini "stem" alanına koy.
-Şık sayısı: ${optionCount} (${optKeys}). Şıkların başına tekrar "A)" yazma.
-${includeAnswers ? 'Her sorunun doğru cevabını ("answer"), konu notunu ("conceptNote") ve adım adım çözümünü ("solution") yaz.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
-
-HAM SAYFA METNİ:
-"""
-${rawText.slice(0, 14000)}
-"""
-
-Yalnızca şu JSON formatında yanıt ver:
-{"questions":[{"passage":"","stem":"","hasVisual":false,"visualBox":null,"visualDescription":"","options":{"A":"","B":"","C":"","D":""},"answer":"","topicTag":"","conceptNote":"","solution":""}]}`;
-
-              const res2 = await requestAI({
-                prompt: textPrompt,
-                images: [],
-                expectJson: true,
-                temperature: 0.1,
-                onStatus: (m) => onStatus && onStatus(`${pageLabel}: ${m}`)
-              });
-              usedProvider = `Yerel Türkçe OCR + ${res2.provider}`;
-              const list2 = Array.isArray(res2.data) ? res2.data : res2.data?.questions;
-              if (Array.isArray(list2) && list2.length) {
-                pageQuestions = list2;
-              }
-            } catch (_) {
-              pageQuestions = parseTurkishMcqText(rawText, optionCount);
-              usedProvider = 'Yerel Türkçe OCR + Akıllı Soru Ayrıştırıcı';
-            }
-
-            if (!pageQuestions.length) {
-              pageQuestions = parseTurkishMcqText(rawText, optionCount);
-              if (pageQuestions.length) usedProvider = 'Yerel Türkçe OCR + Akıllı Soru Ayrıştırıcı';
-            }
-          }
-        } else {
-          throw err;
+      // Fast path for digital PDFs that already have clean selectable text
+      const digitalText = (page.text || '').trim();
+      if (digitalText.length >= 180) {
+        if (onStatus) onStatus(`${pageLabel}: PDF metin katmanı doğrudan ayrıştırılıyor...`);
+        const directParsed = parseTurkishMcqText(digitalText, optionCount);
+        if (directParsed.length >= 1) {
+          pageQuestions = directParsed.map((q) => ({ ...q, sourcePageDataUrl: page.imageDataUrl || '' }));
+          usedProvider = 'PDF Metin Okuyucu (Doğrudan)';
         }
       }
 
-      // Auto-crop detected figures/graphs/diagrams from the original high-res photo!
-      if (pageQuestions.length) {
-        for (let qIdx = 0; qIdx < pageQuestions.length; qIdx++) {
-          const pq = pageQuestions[qIdx];
-          if (page.imageDataUrl) {
-            pq.sourcePageDataUrl = page.imageDataUrl;
-            if (pq.hasVisual && Array.isArray(pq.visualBox) && pq.visualBox.length === 4) {
-              if (onStatus) onStatus(`${pageLabel}: Soru ${qIdx + 1} görseli/grafiği otomatik kırpılıyor...`);
-              const cropped = await cropNormalizedBox(page.imageDataUrl, pq.visualBox);
-              if (cropped) pq.imageDataUrl = cropped;
+      if (!pageQuestions.length && page.imageDataUrl) {
+        // Prepare high-contrast slices (Left Column + Right Column for 2x sharper Vision DPI!)
+        const slices = await prepareVisionSlices(page.imageDataUrl, layoutMode);
+
+        for (let sIdx = 0; sIdx < slices.length; sIdx++) {
+          const slice = slices[sIdx];
+          const sliceLabel = slices.length > 1 ? `${pageLabel} — ${slice.label}` : pageLabel;
+          if (onStatus) onStatus(`${sliceLabel} yüksek çözünürlükte taranıyor (paragraflar, öncüller, şıklar)...`);
+
+          // Delimited plain-text format NEVER breaks on Turkish quotes ("...") or multiline I-II-III premises!
+          const visionPrompt = `Bu görüntü bir TÜRKÇE test/soru sayfasının ${slices.length > 1 ? slice.label.toUpperCase() + ' kısmıdır' : 'tamamıdır'}.
+Görüntüdeki TÜM çoktan seçmeli Türkçe soruları yukarıdan aşağıya doğru, KELİMESİ KELİMESİNE ve EKSİKSİZ oku.
+
+KESİN KURALLAR:
+1. SADECE GÖRÜNTÜDE GERÇEKTEN YAZAN TÜRKÇE METNİ OKU! Asla İngilizce kelime uydurma veya tahmin yürütme.
+2. Paragraf, okuma metni, alıntı, tablo metni ve I., II., III. (veya 1., 2., 3.) öncüllerinin TAMAMINI kısaltmadan METIN: alanına yaz (paragraf/öncül yoksa "YOK" yaz).
+3. Asıl soru cümlesini KELİMESİ KELİMESİNE KOK: alanına yaz.
+4. Tüm şıkları (${optKeys}) KELİMESİ KELİMESİNE A:, B:, C:, D:${optionCount === 5 ? ', E:' : ''} alanlarına yaz.
+5. Eğer soruda bir resim, şekil, grafik, harita veya şema varsa GORSEL_VAR: EVET yaz, GORSEL_KUTU: [ymin, xmin, ymax, xmax] (0-1000 arası koordinat) ve GORSEL_ACIKLAMA: alanına grafik/şekil bilgisini yaz; yoksa GORSEL_VAR: HAYIR yaz.
+6. Kenardan yarım kesilmiş başka sütuna ait eksik parçaları alma; yalnızca bu sütunda tam görünen soruları al.
+
+HER SORUYU TAM OLARAK ŞU ŞABLONLA YAZ:
+===SORU===
+METIN: (Varsa tam paragraf ve I-II-III öncülleri, yoksa YOK)
+GORSEL_VAR: HAYIR
+GORSEL_KUTU: YOK
+GORSEL_ACIKLAMA: YOK
+KOK: (Tam soru kökü)
+A: (A şıkkı)
+B: (B şıkkı)
+C: (C şıkkı)
+D: (D şıkkı)${optionCount === 5 ? '\nE: (E şıkkı)' : ''}`;
+
+          try {
+            const res = await requestAI({
+              prompt: visionPrompt,
+              images: [slice.dataUrl],
+              expectJson: false,
+              temperature: 0.05,
+              onStatus: (m) => onStatus && onStatus(`${sliceLabel}: ${m}`)
+            });
+            usedProvider = res.provider;
+            const parsedSlice = parseDelimitedQuestions(res.data, optionCount);
+
+            for (const pq of parsedSlice) {
+              pq.sourcePageDataUrl = page.imageDataUrl;
+              // Auto-crop detected figure/graph directly from this high-res slice!
+              if (pq.hasVisual && Array.isArray(pq.visualBox) && pq.visualBox.length === 4) {
+                const cropped = await cropNormalizedBox(slice.dataUrl, pq.visualBox);
+                if (cropped) pq.imageDataUrl = cropped;
+              }
+              pageQuestions.push(pq);
+            }
+          } catch (err) {
+            if (err.needsLocalOcrFallback) {
+              const rawTxt = await runLocalTurkishOcr(slice.dataUrl, (m) =>
+                onStatus && onStatus(`${sliceLabel}: ${m}`)
+              );
+              const localQs = parseTurkishMcqText(rawTxt, optionCount).map((q) => ({
+                ...q,
+                sourcePageDataUrl: page.imageDataUrl
+              }));
+              pageQuestions.push(...localQs);
+              usedProvider = 'Yerel Türkçe OCR';
+            } else {
+              throw err;
             }
           }
         }
-        allExtracted.push(...pageQuestions);
-        if (onStatus) onStatus(`${pageLabel} tamamlandı → toplam ${allExtracted.length} soru çıkarıldı.`);
+      }
+
+      if (pageQuestions.length) {
+        // Deduplicate any question caught at the 4% overlap seam between Left and Right columns
+        const uniquePageQs = [];
+        const seenStems = new Set();
+        for (const q of pageQuestions) {
+          const key = (q.stem || q.passage || '').toLocaleLowerCase('tr-TR').replace(/\s+/g, '').slice(0, 60);
+          if (key && seenStems.has(key)) continue;
+          if (key) seenStems.add(key);
+          uniquePageQs.push(q);
+        }
+
+        allExtracted.push(...uniquePageQs);
+        if (onStatus) onStatus(`${pageLabel} tamamlandı → ${uniquePageQs.length} soru çıkarıldı (toplam ${allExtracted.length}).`);
       }
     }
 
     if (!allExtracted.length) {
-      throw new Error('Yüklenen sayfalardan okunabilir çoktan seçmeli soru çıkarılamadı. Daha net bir sayfa fotoğrafı veya PDF deneyin.');
+      throw new Error('Yüklenen sayfalardan okunabilir çoktan seçmeli soru çıkarılamadı. Fotoğrafı daha yakın ve aydınlık çekerek veya Tek Sütun modunu seçerek tekrar deneyin.');
+    }
+
+    // 2nd Pass: Turkish spell & character cleanup via Llama 3.3 70B (removes any residual OCR typos/English artifacts!)
+    const proofread = await proofreadTurkishQuestions(allExtracted, onStatus);
+
+    // Optional Pass: Pedagogical Konu Anlatımlı Answer Key right after extraction!
+    if (includeAnswers) {
+      try {
+        const ak = await generateAnswerKey({
+          questions: proofread,
+          includeSolutions: true,
+          onStatus
+        });
+        (ak.answers || []).forEach((ans) => {
+          const idx = (ans.number || 1) - 1;
+          if (proofread[idx]) {
+            proofread[idx].answer = ans.answer || proofread[idx].answer;
+            proofread[idx].topicTag = ans.topicTag || proofread[idx].topicTag;
+            proofread[idx].conceptNote = ans.conceptNote || proofread[idx].conceptNote;
+            proofread[idx].solution = ans.solution || proofread[idx].solution;
+          }
+        });
+      } catch (_) {}
     }
 
     lastProviderUsed = usedProvider || lastProviderUsed;
-    return { questions: allExtracted, provider: lastProviderUsed };
+    return { questions: proofread, provider: lastProviderUsed };
   }
 
   async function extractQuestionsFromImages({ images, optionCount = 4, includeAnswers = false, onStatus }) {

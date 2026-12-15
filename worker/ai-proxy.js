@@ -49,11 +49,11 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
   if (!env.AI) throw new Error('Workers AI binding (AI) bağlı değil');
 
   const sysMsg = expectJson
-    ? 'Sen Türkiye MEB ve ÖSYM müfredatına tam hakim, titiz bir öğretmen ve yayınevi dizgi uzmanısın. Yalnızca geçerli Türkçe JSON nesnesi döndür; başka açıklama veya markdown yazma.'
-    : 'Sen Türkiye MEB ve ÖSYM müfredatına tam hakim, titiz bir öğretmensin. Açık, öğretici ve doğru Türkçe yanıt ver.';
+    ? 'Sen Türkiye MEB ve ÖSYM müfredatına tam hakim, titiz bir öğretmen ve yayınevi dizgi uzmanısın. Yalnızca geçerli Türkçe JSON nesnesi döndür; başka açıklama veya markdown yazma. Asla İngilizce kelime karıştırma.'
+    : 'Sen Türkiye MEB ve ÖSYM müfredatına tam hakim, kusursuz Türkçe OCR ve dizgi uzmanısın. Görüntüdeki Türkçe metinleri, paragrafları, I-II-III öncüllerini ve şıkları KELİMESİ KELİMESİNE yalnızca Türkçe olarak aktar; asla İngilizce kelime veya uydurma ifade ekleme.';
 
   if (images.length > 0) {
-    // 1) Modern natively multimodal chat models (far superior Turkish OCR, passages, I-II-III premises, tables & graphs!)
+    // Modern natively multimodal chat models (Llama 4 Scout & Mistral Small 3.1 24B)
     const multimodalModels = [
       { id: '@cf/meta/llama-4-scout-17b-16e-instruct', name: 'Cloudflare AI (Llama 4 Scout Vision — Ücretsiz)' },
       { id: '@cf/mistralai/mistral-small-3.1-24b-instruct', name: 'Cloudflare AI (Mistral Small 3.1 24B Vision — Ücretsiz)' },
@@ -74,7 +74,7 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
             { role: 'user', content: userContent }
           ],
           max_tokens: 4096,
-          temperature: 0.15
+          temperature: 0.05
         });
         const text = extractWorkerResponseText(res);
         if (text && text !== '{}' && text !== '""') {
