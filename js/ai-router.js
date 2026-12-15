@@ -893,15 +893,17 @@ SORULAR:
       });
 
       textBlock += `
+ÖNEMLİ SIRALAMA: Önce "conceptNote" ve "solution" alanlarını yazarak soruyu adım adım çöz, EN SONDA bulduğun kesin doğru harfi "answer" alanına yaz!
+
 Yalnızca şu geçerli JSON formatında yanıt ver (başka metin ekleme):
 {
   "answers": [
     {
       "number": ${batchIndices[0] + 1},
-      "answer": "A",
       "topicTag": "Kısa Konu Başlığı",
       "conceptNote": "Öğrenciye konuyu öğreten 2-3 cümlelik özet ders notu.",
-      "solution": "Adım adım çözüm: Doğru şıkkın gerekçesi ve diğer şıkların elenme nedeni."
+      "solution": "Adım adım çözüm: Tüm şıkları değerlendir, doğru şıkkın gerekçesini ve diğer şıkların elenme nedenini açıkla. Son cümlede 'Doğru cevap X seçeneğidir.' diye belirt.",
+      "answer": "A"
     }
   ]
 }
@@ -919,13 +921,19 @@ Verilen tüm soru numaraları (${batchIndices.map((i) => i + 1).join(', ')}) iç
       if (Array.isArray(list)) {
         list.forEach((item, localIdx) => {
           const num = parseInt(item.number, 10) || (batchIndices[localIdx] + 1);
-          const ans = String(item.answer || '').trim().toUpperCase().replace(/[^A-E]/g, '').slice(0, 1);
+          let ans = String(item.answer || '').trim().toUpperCase().replace(/[^A-E]/g, '').slice(0, 1);
+          const solText = String(item.solution || '').trim();
+          // Cross-check: if the solution's final conclusion explicitly names a single option letter, keep answer 100% consistent!
+          const conclMatch = solText.match(/(?:doğru\s+(?:cevap|seçenek|şık)|cevap)\s*[:'"(\s]*([A-E])(?:\s*[)'":.,]|\s+(?:seçeneği|şıkkı|olmalıdır))/i);
+          if (conclMatch && ['A', 'B', 'C', 'D', 'E'].includes(conclMatch[1].toUpperCase())) {
+            ans = conclMatch[1].toUpperCase();
+          }
           allAnswers.push({
             number: num,
             answer: ['A', 'B', 'C', 'D', 'E'].includes(ans) ? ans : '',
             topicTag: String(item.topicTag || '').trim(),
             conceptNote: String(item.conceptNote || '').trim(),
-            solution: includeSolutions ? String(item.solution || '').trim() : ''
+            solution: includeSolutions ? solText : ''
           });
         });
       }
