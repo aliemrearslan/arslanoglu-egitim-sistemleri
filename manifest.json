@@ -1,0 +1,25 @@
+{
+  "name": "ARSLANOĞLU Eğitim Sistemleri",
+  "short_name": "Arslanoğlu Eğitim",
+  "description": "Yapay zeka ve fotoğraf destekli, iki sütunlu soru bankası formatında çalışma kağıdı, cevap anahtarı, PDF ve Word oluşturucu — ARSLANOĞLU YAZILIM & BİLİŞİM SİSTEMLERİ",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0F172A",
+  "theme_color": "#0F172A",
+  "lang": "tr",
+  "icons": [
+    {
+      "src": "./assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,796 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0F172A">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Arslanoğlu Eğitim">
+  <title>ARSLANOĞLU Eğitim Sistemleri — Çalışma Kağıdı &amp; Soru Bankası</title>
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" href="./assets/icon-192.png">
+  <link rel="apple-touch-icon" href="./assets/icon-192.png">
+  <link rel="stylesheet" href="./css/app.css">
+  <link rel="stylesheet" href="./css/worksheet.css">
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Corporate Bar -->
+    <header class="topbar">
+      <div class="brand-lockup">
+        <img src="./assets/logo-badge.png" alt="ARSLANOĞLU Logo" class="brand-logo">
+        <div class="brand-text">
+          <div class="brand-name"><span>ARSLANOĞLU</span> Eğitim Sistemleri</div>
+          <div class="brand-sub">ARSLANOĞLU YAZILIM &amp; BİLİŞİM SİSTEMLERİ</div>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <button id="btn-install-pwa" class="icon-btn" title="Telefona Yükle" style="display:none;" aria-label="Telefona Yükle">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        </button>
+        <button id="btn-open-settings" class="icon-btn" title="Yapay Zeka (Gemini API) Ayarları" aria-label="Ayarlar">
+          <span id="api-status-dot" class="api-dot"></span>
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Main Workspace -->
+    <main class="main-content">
+      <!-- ==================== TAB 1: SORU EKLE ==================== -->
+      <section id="tab-add" class="tab-panel active">
+        <div class="status-strip">
+          <div class="status-pills">
+            <span class="pill gold" id="pill-q-count">0 Soru</span>
+            <span class="pill success" id="pill-ans-count">0 Cevaplı</span>
+            <span class="pill success" id="pill-api-badge">🤖 Yapay Zeka: Otomatik Hazır</span>
+          </div>
+          <button class="btn btn-outline btn-sm" id="btn-quick-sample">Örnek Test</button>
+        </div>
+
+        <div class="segmented" role="tablist">
+          <button class="seg-btn active" data-subtab="mode-ai">✨ Yapay Zeka</button>
+          <button class="seg-btn" data-subtab="mode-book">📚 Kitap PDF</button>
+          <button class="seg-btn" data-subtab="mode-photo">📷 Çoklu Sayfa</button>
+          <button class="seg-btn" data-subtab="mode-manual">✏️ Manuel</button>
+        </div>
+
+        <!-- SUBTAB 1A: AI QUESTION GENERATOR -->
+        <div id="mode-ai" class="sub-panel active">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">✨ Yapay Zeka ile Soru Hazırla</h2>
+                <p class="card-subtitle">Konu ve seviyeyi belirleyin, iki sütunlu soru bankası formatına uygun sorular otomatik oluşturulsun.</p>
+              </div>
+            </div>
+
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="field-label" for="ai-subject">Ders</label>
+                <input type="text" id="ai-subject" list="subject-suggestions" value="Türkçe" placeholder="Örn. Türkçe, Matematik">
+                <datalist id="subject-suggestions">
+                  <option value="Türkçe">
+                  <option value="Matematik">
+                  <option value="Fen Bilimleri">
+                  <option value="T.C. İnkılap Tarihi ve Atatürkçülük">
+                  <option value="Sosyal Bilgiler">
+                  <option value="Din Kültürü ve Ahlak Bilgisi">
+                  <option value="İngilizce">
+                  <option value="Türk Dili ve Edebiyatı">
+                  <option value="Tarih">
+                  <option value="Coğrafya">
+                  <option value="Fizik">
+                  <option value="Kimya">
+                  <option value="Biyoloji">
+                  <option value="Felsefe">
+                </datalist>
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="ai-level">Sınıf / Sınav Seviyesi</label>
+                <select id="ai-level">
+                  <option value="3. Sınıf (İlkokul)">3. Sınıf (İlkokul)</option>
+                  <option value="4. Sınıf (İlkokul)">4. Sınıf (İlkokul)</option>
+                  <option value="5. Sınıf (Ortaokul)">5. Sınıf (Ortaokul)</option>
+                  <option value="6. Sınıf (Ortaokul)">6. Sınıf (Ortaokul)</option>
+                  <option value="7. Sınıf (Ortaokul)">7. Sınıf (Ortaokul)</option>
+                  <option value="8. Sınıf (LGS)" selected>8. Sınıf (LGS)</option>
+                  <option value="9. Sınıf (Lise)">9. Sınıf (Lise)</option>
+                  <option value="10. Sınıf (Lise)">10. Sınıf (Lise)</option>
+                  <option value="11. Sınıf (Lise)">11. Sınıf (Lise)</option>
+                  <option value="12. Sınıf (TYT)">12. Sınıf (TYT)</option>
+                  <option value="12. Sınıf (AYT)">12. Sınıf (AYT)</option>
+                  <option value="KPSS">KPSS</option>
+                  <option value="YÖKDİL / YDS">YÖKDİL / YDS</option>
+                </select>
+              </div>
+
+              <div class="form-group full">
+                <label class="field-label" for="ai-topic">Konu / Kazanım</label>
+                <input type="text" id="ai-topic" placeholder="Örn. Paragrafta Ana Düşünce, Fiilimsiler, Üslü İfadeler, Mevsimler ve İklim...">
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="ai-options">Şık Sayısı</label>
+                <select id="ai-options">
+                  <option value="4" selected>4 Şıklı (A-B-C-D)</option>
+                  <option value="5">5 Şıklı (A-B-C-D-E)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="ai-difficulty">Zorluk Düzeyi</label>
+                <select id="ai-difficulty">
+                  <option value="Kolay">Kolay</option>
+                  <option value="Orta" selected>Orta</option>
+                  <option value="Zor (Yeni Nesil)">Zor (Yeni Nesil)</option>
+                  <option value="Karma (Kolay-Orta-Zor)">Karma (Kolay-Orta-Zor)</option>
+                </select>
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="ai-count">Soru Sayısı</label>
+                <input type="number" id="ai-count" min="1" max="25" value="6">
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="ai-append-mode">Ekleme Biçimi</label>
+                <select id="ai-append-mode">
+                  <option value="append" selected>Mevcut Listeye Ekle</option>
+                  <option value="replace">Listeyi Temizleyip Ekle</option>
+                </select>
+              </div>
+
+              <div class="form-group full">
+                <label class="field-label" for="ai-notes">Ek Talimatlar (İsteğe Bağlı)</label>
+                <textarea id="ai-notes" rows="2" placeholder="Örn. Öncüllü (I-II-III) sorular ve kısa paragraflar içersin..."></textarea>
+              </div>
+
+              <div class="form-group full">
+                <label class="check-row">
+                  <input type="checkbox" id="ai-include-answers" checked>
+                  <span>Sorularla birlikte cevap anahtarını ve kısa çözümleri de üret</span>
+                </label>
+              </div>
+            </div>
+
+            <button class="btn btn-gold btn-block" id="btn-ai-generate">
+              ✨ Yapay Zeka ile Soruları Oluştur
+            </button>
+          </div>
+        </div>
+
+        <!-- SUBTAB 1B: TEXTBOOK PDF LIBRARY & QUESTION GENERATOR -->
+        <div id="mode-book" class="sub-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📚 Ders Kitabı PDF Kütüphanesi</h2>
+                <p class="card-subtitle">Ders kitaplarınızı PDF olarak uygulamanın hafızasına kaydedin; sayfa aralığı veya konu seçip doğrudan kitaptan soru ve cevap anahtarı üretin.</p>
+              </div>
+            </div>
+
+            <div class="upload-zone" id="book-dropzone" style="padding:15px 12px;">
+              <div style="font-size:26px;">📖</div>
+              <div class="upload-zone-title">Ders Kitabı PDF Yükle &amp; Hafızaya Kaydet</div>
+              <div class="upload-zone-sub">MEB ders kitapları, fasiküller ve konu anlatımlı PDF'ler cihaz hafızasında saklanır</div>
+            </div>
+            <input type="file" id="input-book-pdf" accept="application/pdf,.pdf" hidden>
+
+            <div id="book-library-list" class="book-list"></div>
+
+            <!-- Selected Book Controls -->
+            <div id="book-selected-panel" style="display:none; border-top:1px solid var(--border); padding-top:12px; margin-top:8px;">
+              <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:8px;">
+                <strong id="book-sel-title" style="color:var(--obsidian); font-size:14px;">Seçili Kitap</strong>
+                <span id="book-sel-pages" class="pill gold">0 Sayfa</span>
+              </div>
+
+              <div class="form-group">
+                <label class="field-label" for="book-search-input">Kitap İçinde Konu / Kelime Ara</label>
+                <div style="display:flex; gap:6px;">
+                  <input type="text" id="book-search-input" placeholder="Örn. Fiilimsiler, Mevsimler, Kurtuluş Savaşı...">
+                  <button type="button" class="btn btn-outline btn-sm" id="btn-book-search" style="flex-shrink:0;">🔍 Ara</button>
+                </div>
+                <div id="book-search-hits" class="book-search-hits"></div>
+              </div>
+
+              <div class="form-grid">
+                <div class="form-group">
+                  <label class="field-label" for="book-start-page">Başlangıç Sayfası</label>
+                  <input type="number" id="book-start-page" min="1" value="1">
+                </div>
+                <div class="form-group">
+                  <label class="field-label" for="book-end-page">Bitiş Sayfası</label>
+                  <input type="number" id="book-end-page" min="1" value="5">
+                </div>
+                <div class="form-group">
+                  <label class="field-label" for="book-q-count">Soru Sayısı</label>
+                  <input type="number" id="book-q-count" min="1" max="20" value="6">
+                </div>
+                <div class="form-group">
+                  <label class="field-label" for="book-q-options">Şık Sayısı</label>
+                  <select id="book-q-options">
+                    <option value="4" selected>4 Şık (A-D)</option>
+                    <option value="5">5 Şık (A-E)</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="field-label" for="book-q-difficulty">Zorluk</label>
+                  <select id="book-q-difficulty">
+                    <option value="Kolay">Kolay</option>
+                    <option value="Orta" selected>Orta</option>
+                    <option value="Zor (Yeni Nesil)">Zor (Yeni Nesil)</option>
+                    <option value="Karma">Karma</option>
+                  </select>
+                </div>
+                <div class="form-group">
+                  <label class="field-label" for="book-append-mode">Ekleme Biçimi</label>
+                  <select id="book-append-mode">
+                    <option value="replace" selected>Listeyi Temizleyip Ekle</option>
+                    <option value="append">Mevcut Listeye Ekle</option>
+                  </select>
+                </div>
+                <div class="form-group full">
+                  <label class="field-label" for="book-focus-topic">Odak Konu / Talimat (İsteğe Bağlı)</label>
+                  <input type="text" id="book-focus-topic" placeholder="Örn. Yalnızca paragraf soruları veya temel kavramlar">
+                </div>
+                <div class="form-group full">
+                  <label class="check-row">
+                    <input type="checkbox" id="book-include-answers" checked>
+                    <span>Kitap içeriğine göre cevap anahtarını ve kısa çözümleri de hazırla</span>
+                  </label>
+                </div>
+              </div>
+
+              <button class="btn btn-gold btn-block" id="btn-book-generate">
+                📚 Seçili Kitap Sayfalarından Soruları Hazırla
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <!-- SUBTAB 1C: MULTI-QUESTION PHOTO / PAGE BULK EXTRACTOR -->
+        <div id="mode-photo" class="sub-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📷 Çoklu Soru Sayfası Tara &amp; Yeniden Dizayn Et</h2>
+                <p class="card-subtitle">Tek bir fotoğrafta 5–15 soru bulunan test sayfalarını veya soru PDF'lerini toplu yükleyin; tüm sorular çıkarılıp ARSLANOĞLU iki sütunlu taslağında yeniden dizilsin.</p>
+              </div>
+            </div>
+
+            <div class="upload-zone" id="photo-dropzone">
+              <div style="font-size:30px;">📸</div>
+              <div class="upload-zone-title">Çoklu Soru Fotoğrafı veya Test PDF'i Yükle</div>
+              <div class="upload-zone-sub">Bir sayfadaki tüm sorular sol ve sağ sütun sırasıyla toplu olarak alınır</div>
+            </div>
+
+            <div class="btn-row" style="margin-bottom:12px;">
+              <button class="btn btn-primary btn-sm" id="btn-photo-camera">📷 Kamera</button>
+              <button class="btn btn-outline btn-sm" id="btn-photo-gallery">🖼️ Fotoğraflar</button>
+              <button class="btn btn-outline btn-sm" id="btn-photo-pdf">📄 Soru PDF'i</button>
+            </div>
+
+            <input type="file" id="input-photo-camera" accept="image/*" capture="environment" hidden>
+            <input type="file" id="input-photo-gallery" accept="image/*" multiple hidden>
+            <input type="file" id="input-photo-pdf" accept="application/pdf,.pdf" hidden>
+
+            <div id="photo-queue-wrap" style="display:none;">
+              <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+                <strong style="font-size:13px;" id="photo-queue-label">Yüklenen Sayfalar (0)</strong>
+                <button class="btn btn-danger-outline btn-sm" id="btn-clear-photos">Temizle</button>
+              </div>
+              <div class="photo-thumbs" id="photo-thumbs"></div>
+              <p class="card-subtitle" style="margin-bottom:10px;">
+                İpucu: Şekil, grafik veya harita içeren bir soruyu birebir görsel olarak eklemek için sayfanın altındaki <strong>"Kırp"</strong> düğmesine dokunun.
+              </p>
+            </div>
+
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="field-label" for="photo-options">Beklenen Şık Sayısı</label>
+                <select id="photo-options">
+                  <option value="4" selected>4 Şık (A-D)</option>
+                  <option value="5">5 Şık (A-E)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="field-label" for="photo-append-mode">Ekleme Biçimi</label>
+                <select id="photo-append-mode">
+                  <option value="append" selected>Mevcut Listeye Ekle</option>
+                  <option value="replace">Listeyi Temizleyip Ekle</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label class="check-row">
+                  <input type="checkbox" id="photo-solve-answers">
+                  <span>Tüm soruları çıkarırken yapay zeka ile cevap anahtarını da otomatik hazırla</span>
+                </label>
+              </div>
+            </div>
+
+            <button class="btn btn-gold btn-block" id="btn-photo-extract">
+              🔍 Sayfalardaki Tüm Soruları Toplu Al &amp; Yeniden Tasarla
+            </button>
+          </div>
+        </div>
+
+        <!-- SUBTAB 1C: MANUAL QUESTION ENTRY -->
+        <div id="mode-manual" class="sub-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">✏️ Manuel Soru Ekle</h2>
+                <p class="card-subtitle">Kendi sorunuzu yazın, isteğe bağlı soru görseli ekleyin.</p>
+              </div>
+            </div>
+
+            <div class="form-group">
+              <label class="field-label" for="m-passage">Paragraf / Öncül Metni (İsteğe Bağlı)</label>
+              <textarea id="m-passage" rows="2" placeholder="Varsa soru üstündeki okuma metni veya I-II-III öncülleri..."></textarea>
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="m-stem">Soru Kökü *</label>
+              <textarea id="m-stem" rows="2" placeholder="Aşağıdakilerden hangisi..."></textarea>
+            </div>
+            <div class="form-group">
+              <label class="field-label">Soru Görseli (İsteğe Bağlı)</label>
+              <div class="btn-row">
+                <button class="btn btn-outline btn-sm" id="btn-m-img">🖼️ Görsel Ekle</button>
+                <button class="btn btn-danger-outline btn-sm" id="btn-m-img-clear" style="display:none;">Görseli Kaldır</button>
+              </div>
+              <input type="file" id="input-m-img" accept="image/*" hidden>
+              <img id="m-img-preview" class="q-item-img" style="display:none; margin-top:8px;" alt="Önizleme">
+            </div>
+
+            <div class="form-grid stack-xs">
+              <div class="form-group"><label class="field-label" for="m-opt-a">A Şıkkı</label><input type="text" id="m-opt-a" placeholder="A seçeneği"></div>
+              <div class="form-group"><label class="field-label" for="m-opt-b">B Şıkkı</label><input type="text" id="m-opt-b" placeholder="B seçeneği"></div>
+              <div class="form-group"><label class="field-label" for="m-opt-c">C Şıkkı</label><input type="text" id="m-opt-c" placeholder="C seçeneği"></div>
+              <div class="form-group"><label class="field-label" for="m-opt-d">D Şıkkı</label><input type="text" id="m-opt-d" placeholder="D seçeneği"></div>
+              <div class="form-group"><label class="field-label" for="m-opt-e">E Şıkkı (5 Şıklıysa)</label><input type="text" id="m-opt-e" placeholder="İsteğe bağlı"></div>
+              <div class="form-group">
+                <label class="field-label" for="m-answer">Doğru Cevap</label>
+                <select id="m-answer">
+                  <option value="">Belirtilmedi</option>
+                  <option value="A">A</option>
+                  <option value="B">B</option>
+                  <option value="C">C</option>
+                  <option value="D">D</option>
+                  <option value="E">E</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label class="field-label" for="m-solution">Kısa Çözüm / Açıklama (İsteğe Bağlı)</label>
+                <input type="text" id="m-solution" placeholder="Cevap anahtarı sayfasında isteğe bağlı görünür">
+              </div>
+            </div>
+
+            <button class="btn btn-primary btn-block" id="btn-manual-add">➕ Soruyu Çalışma Kağıdına Ekle</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 2: SORULAR & CEVAP ANAHTARI ==================== -->
+      <section id="tab-questions" class="tab-panel">
+        <!-- Answer Key Section -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">🔑 Cevap Anahtarı Yönetimi</h2>
+              <p class="card-subtitle">Öğretmen olarak kendiniz yükleyin veya talep butonuyla yapay zekadan otomatik hazırlatın.</p>
+            </div>
+          </div>
+
+          <!-- AI Automatic Answer Key Request Button -->
+          <div class="ai-request-box">
+            <h4>✨ Yapay Zekadan Otomatik Cevap Anahtarı Talep Et</h4>
+            <p>Listedeki tüm soruları (görselli sorular dahil) yapay zeka çözerek arka sayfadaki cevap anahtarını otomatik oluşturur.</p>
+            <label class="check-row" style="background:rgba(255,255,255,0.1); color:#fff; margin-bottom:10px;">
+              <input type="checkbox" id="ak-ai-with-solutions">
+              <span>Kısa çözüm açıklamaları da eklensin</span>
+            </label>
+            <button class="btn btn-gold btn-block" id="btn-ai-answer-key">
+              🤖 Yapay Zekadan Cevap Anahtarı Hazırla (Talep Et)
+            </button>
+          </div>
+
+          <!-- Teacher Manual / Bulk / Photo Answer Key Upload -->
+          <div class="segmented two" role="tablist">
+            <button class="seg-btn active" data-aksub="ak-optical">🔘 Optik İşaretle</button>
+            <button class="seg-btn" data-aksub="ak-upload">📋 Öğretmen Yükle / Fotoğraf</button>
+          </div>
+
+          <div id="ak-optical" class="sub-panel active">
+            <div id="ak-optical-grid" class="ak-grid"></div>
+          </div>
+
+          <div id="ak-upload" class="sub-panel">
+            <div class="form-group">
+              <label class="field-label" for="ak-bulk-text">Cevapları Toplu Yapıştır / Yaz</label>
+              <textarea id="ak-bulk-text" rows="2" placeholder="Örn: 1-A 2-C 3-D 4-B 5-A  veya sadece: A C D B A"></textarea>
+            </div>
+            <div class="btn-row" style="margin-bottom:10px;">
+              <button class="btn btn-primary btn-sm" id="btn-ak-apply-bulk">✓ Cevapları Uygula</button>
+              <button class="btn btn-outline btn-sm" id="btn-ak-photo">📷 Cevap Anahtarı Fotoğrafı Yükle</button>
+            </div>
+            <input type="file" id="input-ak-photo" accept="image/*" hidden>
+            <button class="btn btn-danger-outline btn-sm" id="btn-ak-clear">Tüm Cevapları Temizle</button>
+          </div>
+        </div>
+
+        <!-- Questions List -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title" id="q-list-heading">📋 Soru Listesi (0)</h2>
+              <p class="card-subtitle">Soruları sıralayın, düzenleyin veya silin.</p>
+            </div>
+            <button class="btn btn-danger-outline btn-sm" id="btn-clear-all-q">Tümünü Sil</button>
+          </div>
+          <div id="question-list-container"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 3: TASARIM & CANLI A4 ÖNİZLEME ==================== -->
+      <section id="tab-preview" class="tab-panel">
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">🎨 Sayfa Tasarımı ve Kurumsal Bilgiler</h2>
+              <p class="card-subtitle">İki sütunlu soru bankası görünümünü özelleştirin. Sayfa altları ve sütun ortaları Arslanoğlu kurumsal vurgusunu taşır.</p>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <div class="form-group full">
+              <label class="field-label" for="meta-title">Çalışma Kağıdı Başlığı</label>
+              <input type="text" id="meta-title" placeholder="Örn. 1. Dönem Kazanım Değerlendirme Testi">
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="meta-school">Okul / Kurum Adı (İsteğe Bağlı)</label>
+              <input type="text" id="meta-school" placeholder="Örn. Atatürk Ortaokulu">
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="meta-teacher">Öğretmen Adı (İsteğe Bağlı)</label>
+              <input type="text" id="meta-teacher" placeholder="Örn. Emre Arslan">
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="meta-subject">Ders</label>
+              <input type="text" id="meta-subject" placeholder="Örn. Türkçe">
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="meta-level">Sınıf / Seviye</label>
+              <input type="text" id="meta-level" placeholder="Örn. 8. Sınıf (LGS)">
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="meta-date">Tarih</label>
+              <input type="date" id="meta-date">
+            </div>
+            <div class="form-group">
+              <label class="field-label" for="meta-fontsize">Yazı Boyutu</label>
+              <select id="meta-fontsize">
+                <option value="sm">Küçük (Daha Çok Soru Sığar)</option>
+                <option value="md" selected>Standart (Önerilen)</option>
+                <option value="lg">Büyük (İlkokul / Rahat Okuma)</option>
+              </select>
+            </div>
+            <div class="form-group full">
+              <label class="field-label" for="meta-ak-placement">Cevap Anahtarı Yerleşimi</label>
+              <select id="meta-ak-placement">
+                <option value="backPage" selected>Arka Sayfaya Ayrı Cevap Anahtarı Sayfası Ekle</option>
+                <option value="bottomLastPage">Son Sayfanın Altına Şerit Olarak Ekle</option>
+                <option value="none">Cevap Anahtarı Ekleme</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="form-group">
+            <label class="field-label">Renk Teması</label>
+            <div class="swatch-row" id="theme-swatches">
+              <button type="button" class="swatch active" data-theme="navy"><span class="swatch-dot" style="background:#14213d"></span>Lacivert &amp; Altın</button>
+              <button type="button" class="swatch" data-theme="emerald"><span class="swatch-dot" style="background:#064e3b"></span>Zümrüt</button>
+              <button type="button" class="swatch" data-theme="burgundy"><span class="swatch-dot" style="background:#6b1d2f"></span>Bordo</button>
+              <button type="button" class="swatch" data-theme="slate"><span class="swatch-dot" style="background:#1f2937"></span>Antrasit</button>
+              <button type="button" class="swatch" data-theme="bw"><span class="swatch-dot" style="background:#111;border:1px solid #999"></span>Siyah-Beyaz</button>
+            </div>
+          </div>
+
+          <div class="form-grid" style="margin-top:8px;">
+            <label class="check-row"><input type="checkbox" id="meta-student-bar" checked><span>Öğrenci Ad-Soyad şeridi</span></label>
+            <label class="check-row"><input type="checkbox" id="meta-show-logo" checked><span>Logo göster</span></label>
+            <label class="check-row"><input type="checkbox" id="meta-watermark"><span>Çapraz sayfa filigranı</span></label>
+            <label class="check-row"><input type="checkbox" id="meta-include-sol"><span>Arka sayfada kısa çözümler</span></label>
+          </div>
+
+          <div class="btn-row" style="margin-top:10px;">
+            <button class="btn btn-outline btn-sm" id="btn-custom-logo">🏛️ Özel Okul Logosu Yükle</button>
+            <button class="btn btn-outline btn-sm" id="btn-reset-logo" style="display:none;">Arslanoğlu Logosuna Dön</button>
+          </div>
+          <input type="file" id="input-custom-logo" accept="image/*" hidden>
+        </div>
+
+        <!-- Live QA Control Panel in Preview -->
+        <div id="qa-panel-preview" class="qa-card passed"></div>
+
+        <!-- Live A4 Preview -->
+        <div class="card" style="padding:12px;">
+          <div class="preview-toolbar">
+            <div>
+              <strong style="font-size:14.5px; color:var(--obsidian);">📄 Canlı A4 Sayfa Önizlemesi</strong>
+              <div style="font-size:12px; color:var(--text-muted);" id="preview-page-info">Hesaplanıyor...</div>
+            </div>
+            <div style="display:flex; gap:5px;">
+              <button class="btn btn-outline btn-sm" id="btn-zoom-out">−</button>
+              <button class="btn btn-outline btn-sm" id="btn-zoom-fit">Sığdır</button>
+              <button class="btn btn-outline btn-sm" id="btn-zoom-in">+</button>
+            </div>
+          </div>
+          <div class="preview-viewport" id="preview-viewport"></div>
+        </div>
+      </section>
+
+      <!-- ==================== TAB 4: ÇIKTI AL (PDF / WORD) & ARŞİV ==================== -->
+      <section id="tab-export" class="tab-panel">
+        <div id="qa-panel-export" class="qa-card passed"></div>
+
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">📥 PDF ve Word Çıktısı Al</h2>
+              <p class="card-subtitle">İki sütunlu A4 soru bankası, sütun ortası &amp; altbilgi vurgusu ve arka sayfa cevap anahtarıyla hazır.</p>
+            </div>
+          </div>
+
+          <div class="status-pills" style="margin-bottom:14px;">
+            <span class="pill gold" id="exp-stat-q">0 Soru</span>
+            <span class="pill success" id="exp-stat-ans">0 Cevaplı</span>
+            <span class="pill" id="exp-stat-pages">0 Sayfa</span>
+          </div>
+
+          <div class="export-card">
+            <div class="export-card-info">
+              <h4>📕 PDF Olarak İndir (.pdf)</h4>
+              <p>Baskıya ve WhatsApp/Telegram paylaşımına hazır, yüksek çözünürlüklü A4 PDF dosyası.</p>
+            </div>
+            <button class="btn btn-primary btn-sm" id="btn-export-pdf" style="flex-shrink:0;">PDF İndir</button>
+          </div>
+
+          <div class="export-card">
+            <div class="export-card-info">
+              <h4>📘 Word Belgesi İndir (.docx)</h4>
+              <p>Microsoft Word, LibreOffice ve Google Dokümanlar'da düzenlenebilir iki sütunlu gerçek .docx dosyası.</p>
+            </div>
+            <button class="btn btn-gold btn-sm" id="btn-export-docx" style="flex-shrink:0;">Word İndir</button>
+          </div>
+
+          <div class="export-card">
+            <div class="export-card-info">
+              <h4>🖨️ Vektörel Yazdır / PDF Kaydet</h4>
+              <p>Doğrudan yazıcıya gönderin veya telefon/bilgisayar sistem PDF kaydedicisiyle vektörel çıktı alın.</p>
+            </div>
+            <button class="btn btn-outline btn-sm" id="btn-export-print" style="flex-shrink:0;">Yazdır</button>
+          </div>
+        </div>
+
+        <!-- Saved Archive -->
+        <div class="card">
+          <div class="card-header">
+            <div>
+              <h2 class="card-title">🗂️ Kayıtlı Çalışma Kağıtlarım</h2>
+              <p class="card-subtitle">Hazırladığınız çalışma kağıtlarını cihazınıza kaydedip dilediğiniz zaman yeniden açın.</p>
+            </div>
+          </div>
+
+          <div class="btn-row" style="margin-bottom:12px;">
+            <button class="btn btn-success btn-sm" id="btn-save-archive">💾 Bu Çalışmayı Kaydet</button>
+            <button class="btn btn-outline btn-sm" id="btn-new-worksheet">📄 Yeni Boş Çalışma</button>
+          </div>
+
+          <div id="archive-list"></div>
+        </div>
+
+        <div class="brand-footer-note">
+          <strong>ARSLANOĞLU Eğitim Sistemleri</strong><br>
+          Geliştirici Kuruluş: <strong>ARSLANOĞLU YAZILIM &amp; BİLİŞİM SİSTEMLERİ</strong>
+        </div>
+      </section>
+    </main>
+
+    <!-- Bottom Mobile Navigation Bar -->
+    <nav class="bottombar" aria-label="Ana Menü">
+      <button class="nav-tab active" data-tab="tab-add">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+        <span>Soru Ekle</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-questions">
+        <span class="nav-badge" id="nav-q-badge">0</span>
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+        <span>Sorular &amp; Cevap</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-preview">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="12" y1="11" x2="12" y2="19"/></svg>
+        <span>Önizleme</span>
+      </button>
+      <button class="nav-tab" data-tab="tab-export">
+        <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+        <span>PDF / Word</span>
+      </button>
+    </nav>
+  </div>
+
+  <!-- ==================== MODAL: OTOMATİK ÇOKLU YAPAY ZEKA & PWA AYARLARI ==================== -->
+  <div class="modal-backdrop" id="modal-settings">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>🤖 Otomatik Çoklu Yapay Zeka Ağı</h3>
+        <button class="close-btn" data-close-modal="modal-settings">✕</button>
+      </div>
+
+      <p class="card-subtitle" style="margin-bottom:10px;">
+        Program sizden API anahtarı istemeden ücretsiz ve sunucu destekli yapay zeka motorlarını sırayla kullanır. Biri hata verir veya kotaya ulaşırsa otomatik olarak sıradaki yapay zekaya geçer:
+      </p>
+
+      <div id="ai-chain-list" class="ai-chain-list"></div>
+
+      <div class="btn-row" style="margin-bottom:14px;">
+        <button class="btn btn-gold" id="btn-test-api">🔌 Yapay Zeka Ağını Test Et</button>
+      </div>
+
+      <details style="margin-bottom:14px; border:1px solid var(--border); border-radius:10px; padding:10px 12px; background:#fafbfd;">
+        <summary style="font-size:13px; font-weight:700; color:var(--obsidian); cursor:pointer;">
+          🔧 Gelişmiş / İsteğe Bağlı: Kişisel Hızlı Anahtarlar (Zorunlu Değil)
+        </summary>
+        <p class="card-subtitle" style="margin:6px 0 10px;">
+          İsterseniz daha yüksek hız ve öncelikli görsel tarama için kendi ücretsiz anahtarlarınızı ekleyebilirsiniz. Boş bırakırsanız sistem otomatik ücretsiz ağı kullanmaya devam eder.
+        </p>
+        <div class="form-group">
+          <label class="field-label" for="set-api-key">1. Google Gemini Anahtarı (İsteğe Bağlı)</label>
+          <input type="password" id="set-api-key" placeholder="Boş bırakılabilir (otomatik mod)">
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="set-claude-key">2. Anthropic Claude Anahtarı (İsteğe Bağlı)</label>
+          <input type="password" id="set-claude-key" placeholder="Boş bırakılabilir (otomatik yedek)">
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="set-openrouter-key">3. OpenRouter Ücretsiz Anahtarı (İsteğe Bağlı)</label>
+          <input type="password" id="set-openrouter-key" placeholder="Boş bırakılabilir">
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="set-groq-key">4. Groq Ücretsiz Anahtarı (İsteğe Bağlı)</label>
+          <input type="password" id="set-groq-key" placeholder="Boş bırakılabilir">
+        </div>
+        <div class="form-group">
+          <label class="field-label" for="set-proxy-url">Kurumsal AI Proxy Adresi (İsteğe Bağlı — Cloudflare Worker)</label>
+          <input type="text" id="set-proxy-url" placeholder="Örn. https://arslanoglu-ai.workers.dev">
+        </div>
+        <button class="btn btn-primary btn-sm btn-block" id="btn-save-settings">💾 İsteğe Bağlı Ayarları Kaydet</button>
+      </details>
+
+      <div style="background:var(--surface); padding:12px; border-radius:10px; font-size:12.5px; color:var(--text-secondary);">
+        <strong style="color:var(--obsidian);">📱 Telefona Uygulama Olarak Ekleme (PWA):</strong><br>
+        • <strong>iPhone (Safari):</strong> Alt ortadaki <em>Paylaş</em> simgesine dokunun → <em>"Ana Ekrana Ekle"</em>.<br>
+        • <strong>Android (Chrome):</strong> Sağ üstteki <em>⋮</em> menüsüne dokunun → <em>"Uygulamayı yükle / Ana ekrana ekle"</em>.
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: SORU DÜZENLE ==================== -->
+  <div class="modal-backdrop" id="modal-edit-q">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3 id="edit-q-title">✏️ Soruyu Düzenle</h3>
+        <button class="close-btn" data-close-modal="modal-edit-q">✕</button>
+      </div>
+      <input type="hidden" id="edit-q-id">
+      <div class="form-group">
+        <label class="field-label" for="edit-passage">Paragraf / Öncül</label>
+        <textarea id="edit-passage" rows="3"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="field-label" for="edit-stem">Soru Kökü</label>
+        <textarea id="edit-stem" rows="2"></textarea>
+      </div>
+      <div class="form-group">
+        <label class="field-label">Soru Görseli</label>
+        <img id="edit-img-preview" class="q-item-img" style="display:none;" alt="Soru görseli">
+        <div class="btn-row">
+          <button class="btn btn-outline btn-sm" id="btn-edit-img">🖼️ Görsel Değiştir</button>
+          <button class="btn btn-danger-outline btn-sm" id="btn-edit-img-clear" style="display:none;">Görseli Kaldır</button>
+        </div>
+        <input type="file" id="input-edit-img" accept="image/*" hidden>
+      </div>
+      <div class="form-grid stack-xs">
+        <div class="form-group"><label class="field-label" for="edit-opt-a">A)</label><input type="text" id="edit-opt-a"></div>
+        <div class="form-group"><label class="field-label" for="edit-opt-b">B)</label><input type="text" id="edit-opt-b"></div>
+        <div class="form-group"><label class="field-label" for="edit-opt-c">C)</label><input type="text" id="edit-opt-c"></div>
+        <div class="form-group"><label class="field-label" for="edit-opt-d">D)</label><input type="text" id="edit-opt-d"></div>
+        <div class="form-group"><label class="field-label" for="edit-opt-e">E) (Varsa)</label><input type="text" id="edit-opt-e"></div>
+        <div class="form-group">
+          <label class="field-label" for="edit-answer">Doğru Cevap</label>
+          <select id="edit-answer">
+            <option value="">Belirtilmedi</option>
+            <option value="A">A</option>
+            <option value="B">B</option>
+            <option value="C">C</option>
+            <option value="D">D</option>
+            <option value="E">E</option>
+          </select>
+        </div>
+        <div class="form-group full">
+          <label class="field-label" for="edit-solution">Kısa Çözüm</label>
+          <textarea id="edit-solution" rows="2"></textarea>
+        </div>
+      </div>
+      <button class="btn btn-primary btn-block" id="btn-save-edit-q">💾 Değişiklikleri Kaydet</button>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: GÖRSEL KIRPMA ==================== -->
+  <div class="modal-backdrop" id="modal-crop">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <h3>✂️ Görsel Soru Kırp</h3>
+        <button class="close-btn" data-close-modal="modal-crop">✕</button>
+      </div>
+      <p class="card-subtitle" style="margin-bottom:8px;">Parmağınızla veya fareyle sorunun/şeklin etrafını seçin.</p>
+      <div class="cropper-stage">
+        <canvas id="crop-canvas"></canvas>
+      </div>
+      <div class="form-grid">
+        <div class="form-group">
+          <label class="field-label" for="crop-answer">Doğru Şık (Biliyorsanız)</label>
+          <select id="crop-answer">
+            <option value="">Sonra Belirle</option>
+            <option value="A">A</option>
+            <option value="B">B</option>
+            <option value="C">C</option>
+            <option value="D">D</option>
+            <option value="E">E</option>
+          </select>
+        </div>
+        <div class="form-group" style="display:flex; align-items:flex-end;">
+          <button class="btn btn-outline btn-block btn-sm" id="btn-crop-all">Tümünü Seç</button>
+        </div>
+      </div>
+      <button class="btn btn-gold btn-block" id="btn-crop-confirm">➕ Kırpılan Görseli Soru Olarak Ekle</button>
+    </div>
+  </div>
+
+  <!-- Loading Overlay -->
+  <div class="loading-overlay" id="loading-overlay">
+    <div class="loading-box">
+      <div class="spinner"></div>
+      <strong id="loading-title" style="display:block; font-size:15px; color:var(--obsidian); margin-bottom:4px;">İşleniyor...</strong>
+      <span id="loading-desc" style="font-size:12.5px; color:var(--text-muted);">ARSLANOĞLU Eğitim Sistemleri</span>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast" id="toast"></div>
+
+  <!-- Print Mount & Measure Sandbox -->
+  <div id="print-root"></div>
+  <div id="measure-sandbox"></div>
+
+  <!-- Offline Vendor Libraries -->
+  <script src="./vendor/jszip.min.js"></script>
+  <script src="./vendor/html2canvas.min.js"></script>
+  <script src="./vendor/jspdf.umd.min.js"></script>
+  <script src="./vendor/pdf.min.js"></script>
+
+  <!-- App Modules -->
+  <script src="./js/store.js"></script>
+  <script src="./js/textbook-db.js"></script>
+  <script src="./js/ai-router.js"></script>
+  <script src="./js/cropper.js"></script>
+  <script src="./js/paginator.js"></script>
+  <script src="./js/qa-engine.js"></script>
+  <script src="./js/pdf-exporter.js"></script>
+  <script src="./js/docx-exporter.js"></script>
+  <script src="./js/app.js"></script>
+</body>
+</html>
