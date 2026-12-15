@@ -1,0 +1,14 @@
+name = "arslanoglu-ai"
+main = "worker/ai-proxy.js"
+compatibility_date = "2026-12-15"
+
+# Cloudflare Workers AI — Günde 10.000 ücretsiz Neuron ile HİÇBİR harici API anahtarı olmadan
+# hem Türkçe metin soru üretimi hem de fotoğraftan görsel okuma sağlar!
+[ai]
+binding = "AI"
+
+[observability]
+enabled = true
+
+[observability.traces]
+enabled = true
