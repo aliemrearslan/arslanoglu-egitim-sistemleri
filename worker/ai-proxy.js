@@ -152,12 +152,16 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
 }
 
 let cachedGeminiModels = null;
+let lastWorkingGeminiModel = null;
 
 async function discoverGeminiModels(geminiKey) {
   if (Array.isArray(cachedGeminiModels) && cachedGeminiModels.length) {
+    if (lastWorkingGeminiModel && cachedGeminiModels.includes(lastWorkingGeminiModel)) {
+      return [lastWorkingGeminiModel, ...cachedGeminiModels.filter((m) => m !== lastWorkingGeminiModel)];
+    }
     return cachedGeminiModels;
   }
-  const defaults = ['gemini-flash-latest', 'gemini-pro-latest', 'gemini-3-flash-preview', 'gemini-2.5-pro'];
+  const preferredOrder = ['gemini-3.6-flash', 'gemini-3.6-pro', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest'];
   try {
     const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=60', {
       headers: { 'x-goog-api-key': geminiKey },
@@ -165,36 +169,25 @@ async function discoverGeminiModels(geminiKey) {
     });
     if (r.ok) {
       const d = await r.json();
-      const live = (d.models || [])
-        .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
-        .map((m) => String(m.name || '').replace(/^models\//, ''))
-        .filter(
-          (name) =>
-            /^gemini-/i.test(name) &&
-            !/(embedding|imagen|veo|tts|audio|live|aqa|robotics|computer-use|deep-research|thinking|image-gen|gemma|learnlm|customtools)/i.test(name)
-        );
-
-      // Prefer fast, reliable standard flash & pro models (skip slow reasoning/deep-research!)
-      const score = (name) => {
-        let s = 0;
-        if (/^gemini-flash-latest$/i.test(name)) return 999;
-        const ver = name.match(/gemini-(\d+)(?:\.(\d+))?/i);
-        if (ver) s += parseInt(ver[1], 10) * 100 + (ver[2] ? parseInt(ver[2], 10) * 10 : 0);
-        if (/flash/i.test(name) && !/lite/i.test(name)) s += 45;
-        else if (/pro/i.test(name)) s += 30;
-        else if (/lite/i.test(name)) s += 15;
-        if (/latest/i.test(name)) s += 20;
-        if (/exp|preview/i.test(name)) s -= 12;
-        return s;
-      };
-      live.sort((a, b) => score(b) - score(a));
-      if (live.length) {
-        cachedGeminiModels = live.slice(0, 4);
+      const liveSet = new Set(
+        (d.models || [])
+          .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+          .map((m) => String(m.name || '').replace(/^models\//, ''))
+      );
+      const picked = preferredOrder.filter((m) => liveSet.has(m));
+      if (picked.length) {
+        cachedGeminiModels = picked.slice(0, 3);
+        return cachedGeminiModels;
+      }
+      // Fallback if none of preferredOrder in liveSet
+      const anyFlash = [...liveSet].filter((n) => /^gemini-.*(flash|pro)/i.test(n) && !/(embedding|tts|audio|live|image|thinking|deep-research)/i.test(n));
+      if (anyFlash.length) {
+        cachedGeminiModels = anyFlash.slice(0, 3);
         return cachedGeminiModels;
       }
     }
   } catch (_) {}
-  return defaults;
+  return preferredOrder.slice(0, 3);
 }
 
 export default {
@@ -271,7 +264,10 @@ export default {
           if (r.ok) {
             const d = await r.json();
             const text = d?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n').trim();
-            if (text) return jsonRes({ ok: true, text, provider: `Google Gemini (${model})`, attempts });
+            if (text) {
+              lastWorkingGeminiModel = model;
+              return jsonRes({ ok: true, text, provider: `Google Gemini (${model})`, attempts });
+            }
           } else {
             const errTxt = await r.text().catch(() => '');
             attempts.push({ provider: `Google Gemini (${model})`, error: `HTTP ${r.status} ${errTxt.slice(0, 120)}` });
