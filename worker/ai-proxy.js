@@ -161,7 +161,7 @@ async function discoverGeminiModels(geminiKey) {
     }
     return cachedGeminiModels;
   }
-  const preferredOrder = ['gemini-3.6-flash', 'gemini-3.6-pro', 'gemini-3.5-flash', 'gemini-3.8-flash', 'gemini-flash-latest'];
+  const preferredOrder = ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-3.5-flash', 'gemini-3.6-pro', 'gemini-3.1-pro', 'gemini-flash-latest'];
   try {
     const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=60', {
       headers: { 'x-goog-api-key': geminiKey },
@@ -243,6 +243,12 @@ export default {
       const geminiModels = await discoverGeminiModels(geminiKey);
       for (const model of geminiModels) {
         try {
+          const isGemini3 = /^gemini-3/i.test(model);
+          const genConfig = {
+            temperature,
+            ...(expectJson ? { responseMimeType: 'application/json' } : {}),
+            ...(isGemini3 ? { thinkingConfig: { thinkingLevel: !expectJson ? 'minimal' : 'low' } } : {})
+          };
           const r = await fetch(
             `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
             {
@@ -251,13 +257,10 @@ export default {
                 'Content-Type': 'application/json',
                 'x-goog-api-key': geminiKey
               },
-              signal: AbortSignal.timeout(22000),
+              signal: AbortSignal.timeout(24000),
               body: JSON.stringify({
                 contents: [{ role: 'user', parts }],
-                generationConfig: {
-                  temperature,
-                  ...(expectJson ? { responseMimeType: 'application/json' } : {})
-                }
+                generationConfig: genConfig
               })
             }
           );
