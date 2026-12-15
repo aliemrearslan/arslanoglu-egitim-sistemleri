@@ -977,6 +977,17 @@
         const hasE = optionCount === 5 || Boolean(question.options?.E);
         $('#step-d-e-wrap').style.display = hasE ? 'block' : 'none';
         $('#step-d-e').value = question.options?.E || '';
+        const figWrap = $('#step-d-fig-wrap');
+        const figImg = $('#step-d-fig-preview');
+        if (figWrap && figImg) {
+          if (question.imageDataUrl) {
+            figImg.src = question.imageDataUrl;
+            figWrap.style.display = 'block';
+          } else {
+            figImg.src = '';
+            figWrap.style.display = 'none';
+          }
+        }
         $('#step-draft-box').style.display = 'block';
         renderStatusAndBadges();
         showToast(`✅ Soru okundu (${provider}) — kontrol edip Hafızaya Al'a basın.`);
@@ -1015,9 +1026,17 @@
       showToast(`💾 ${stepMemoryQuestions.length}. soru hafızaya alındı! Şimdi sıradaki soruyu seçebilirsiniz.`);
     });
 
-    $('#btn-step-add-visual').addEventListener('click', () => {
-      const croppedUrl = Cropper.getCroppedDataUrl();
+    $('#btn-step-add-visual').addEventListener('click', async () => {
+      let croppedUrl = Cropper.getCroppedDataUrl();
       if (!croppedUrl) return;
+      if ($('#step-whiten')?.checked) {
+        showLoading('Kağıt beyazlatılıyor...', 'Gölge ve sarı ton temizleniyor');
+        try {
+          croppedUrl = await AI.whitenImage(croppedUrl, 'color');
+        } finally {
+          hideLoading();
+        }
+      }
       stepMemoryQuestions.push({
         passage: '',
         stem: '',
@@ -1029,7 +1048,7 @@
         solution: ''
       });
       renderStepMemory();
-      showToast(`🖼️ ${stepMemoryQuestions.length}. soru birebir görsel olarak hafızaya alındı!`);
+      showToast(`🖼️ ${stepMemoryQuestions.length}. soru temizlenmiş birebir görsel olarak hafızaya alındı!`);
     });
 
     $('#step-memory-list').addEventListener('click', (e) => {
@@ -1112,14 +1131,22 @@
 
     $('#btn-crop-all').addEventListener('click', () => Cropper.selectAll());
 
-    $('#btn-crop-confirm').addEventListener('click', () => {
-      const croppedUrl = Cropper.getCroppedDataUrl();
+    $('#btn-crop-confirm').addEventListener('click', async () => {
+      let croppedUrl = Cropper.getCroppedDataUrl();
       if (!croppedUrl) return;
+      if ($('#crop-whiten')?.checked) {
+        showLoading('Kağıt beyazlatılıyor...', 'Gölge ve sarı kağıt tonu temizleniyor');
+        try {
+          croppedUrl = await AI.whitenImage(croppedUrl, 'color');
+        } finally {
+          hideLoading();
+        }
+      }
       if (cropTargetQuestionId) {
         Store.updateQuestion(cropTargetQuestionId, { imageDataUrl: croppedUrl, hasVisual: true });
         cropTargetQuestionId = null;
         closeModal('modal-crop');
-        showToast('✅ Kırpılan şekil/grafik soruya eklendi!');
+        showToast('✅ Kırpılan ve beyazlatılan şekil/grafik soruya eklendi!');
         return;
       }
       Store.addQuestions([
@@ -1133,7 +1160,7 @@
         }
       ]);
       closeModal('modal-crop');
-      showToast('✅ Kırpılan görsel soru olarak eklendi!');
+      showToast('✅ Kırpılan görsel temizlenip soru olarak eklendi!');
     });
 
     $('#btn-photo-extract').addEventListener('click', async () => {
@@ -1622,7 +1649,19 @@
   bindEvents();
   renderAll();
   renderBookLibrary();
-  AI.fetchServerStatus();
+  AI.fetchServerStatus().then((status) => {
+    const ocr = status?.localOcr;
+    const banner = $('#local-ocr-banner');
+    if (ocr && ocr.ok && banner) {
+      banner.style.display = 'block';
+      banner.textContent = `🖥️ Yerel Masaüstü OCR Aktif: ${ocr.primaryEngine || 'Yerel Türkçe OCR'} — Sınırsız Kota · Çevrimdışı · Otomatik Şekil & Beyazlatma`;
+      const pill = $('#pill-api-badge');
+      if (pill) {
+        pill.textContent = '🖥️ Yerel OCR (Sınırsız)';
+        pill.className = 'pill success';
+      }
+    }
+  }).catch(() => {});
 
   // Run automatic layout check & orphan-page optimization on startup if questions exist
   if (Store.getState().questions.length > 0) {

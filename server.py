@@ -1,15 +1,23 @@
 #!/usr/bin/env python3
 """
-ARSLANOĞLU Eğitim Sistemleri — Yerel Uygulama Sunucusu & Çoklu Yapay Zeka Yönlendirici (/api/ai)
+ARSLANOĞLU Eğitim Sistemleri — Masaüstü Yerel Sunucu, Sınırsız Yerel OCR & Çoklu AI Yönlendirici
 ARSLANOĞLU YAZILIM & BİLİŞİM SİSTEMLERİ
 
-Sıralı Otomatik Yedekli Yapay Zeka Zinciri:
-  1. Google Gemini (GEMINI_API_KEY)
-  2. Anthropic Claude (ANTHROPIC_API_KEY)
-  3. OpenRouter Ücretsiz Modeller (OPENROUTER_API_KEY)
-  4. Groq Ücretsiz Kota (GROQ_API_KEY)
-  5. OpenAI (OPENAI_API_KEY)
-  6. Ücretsiz Anahtarsız Genel AI (Pollinations Anonymous Tier — sıfır anahtar gerektirir)
+Yerel OCR Uç Noktaları (Kota Sınırı Yok · API Anahtarı Gerektirmez · Çevrimdışı):
+  - GET  /api/ocr/status        → Aktif yerel OCR motorları (Apple Vision / RapidOCR / Windows WinRT / Tesseract)
+  - POST /api/ocr/extract-page  → Tam sayfa (1 veya 2 sütun) toplu soru + görsel çıkarımı
+  - POST /api/ocr/extract-crop  → Seçili tek soru kırpımı okuma (1-4 maddeler + soru kökü eksiksiz)
+  - POST /api/ocr/whiten        → CamScanner tarzı gölge/sarı kağıt beyazlatma
+  - POST /api/ocr/answer-key    → Cevap anahtarı fotoğrafı yerel okuma
+
+Yapay Zeka Zinciri (/api/ai):
+  0. Yerel Ollama (http://127.0.0.1:11434 — kuruluysa sınırsız çevrimdışı!)
+  1. Google Gemini (dinamik model keşfi + hızlı thinkingConfig)
+  2. Anthropic Claude
+  3. OpenRouter Ücretsiz
+  4. Groq Ücretsiz
+  5. OpenAI
+  6. ARSLANOĞLU Cloudflare Worker AI Yedeği
 """
 
 import http.server
@@ -18,14 +26,33 @@ import os
 import re
 import socketserver
 import sys
+import threading
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
 
-ROOT_DIR = os.path.dirname(os.path.abspath(__file__))
+ROOT_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+if ROOT_DIR not in sys.path:
+    sys.path.insert(0, ROOT_DIR)
+
+try:
+    import ocr_engine
+except Exception as _ocr_imp_err:
+    ocr_engine = None
+    _OCR_IMPORT_ERROR = str(_ocr_imp_err)
+else:
+    _OCR_IMPORT_ERROR = None
+
 PORT = int(os.environ.get("PORT", "8765"))
 HOST = os.environ.get("HOST", "127.0.0.1")
+CLOUDFLARE_WORKER_URL = os.environ.get(
+    "CLOUDFLARE_WORKER_URL",
+    "https://arslanoglu-egitim-ai.emre46arslan.workers.dev",
+).rstrip("/")
+OLLAMA_BASE_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+
+_GEMINI_MODEL_CACHE = {"models": None, "ts": 0}
 
 
 def load_dotenv():
@@ -47,9 +74,21 @@ def load_dotenv():
         pass
 
 
+def http_get_json(url, headers=None, timeout=5):
+    req_headers = {"User-Agent": "ArslanogluEgitimSistemleri/3.0"}
+    if headers:
+        req_headers.update(headers)
+    req = urllib.request.Request(url, headers=req_headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.status, json.loads(resp.read().decode("utf-8", errors="replace"))
+    except Exception as e:
+        return 0, {"error": {"message": str(e)}}
+
+
 def http_post_json(url, payload, headers=None, timeout=55):
     body = json.dumps(payload).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", "User-Agent": "ArslanogluEgitimSistemleri/2.0"}
+    req_headers = {"Content-Type": "application/json", "User-Agent": "ArslanogluEgitimSistemleri/3.0"}
     if headers:
         req_headers.update(headers)
     req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
@@ -74,8 +113,93 @@ def split_data_url(data_url):
     return m.group(1), m.group(2)
 
 
+def detect_ollama_models():
+    status, data = http_get_json(f"{OLLAMA_BASE_URL}/api/tags", timeout=1.5)
+    if status != 200 or not isinstance(data, dict):
+        return []
+    models = [m.get("name", "") for m in (data.get("models") or []) if m.get("name")]
+    return models
+
+
+def call_ollama(prompt, images, expect_json, temperature):
+    models = detect_ollama_models()
+    if not models:
+        raise RuntimeError("Yerel Ollama çalışmıyor.")
+    # Prefer vision-capable models when images are attached, else strongest Turkish-capable chat models
+    preferred_order = (
+        ["qwen2.5vl", "llama3.2-vision", "gemma3", "minicpm-v", "llava"]
+        if images
+        else ["qwen2.5", "gemma3", "gemma2", "llama3.3", "llama3.1", "mistral"]
+    )
+    chosen = None
+    for pref in preferred_order:
+        for m in models:
+            if pref in m.lower():
+                chosen = m
+                break
+        if chosen:
+            break
+    if not chosen:
+        if images:
+            raise RuntimeError("Ollama'da görsel model yüklü değil.")
+        chosen = models[0]
+
+    msg = {"role": "user", "content": prompt}
+    if images:
+        b64_list = []
+        for img in images:
+            _, b64 = split_data_url(img)
+            if b64:
+                b64_list.append(b64)
+        if b64_list:
+            msg["images"] = b64_list
+
+    payload = {
+        "model": chosen,
+        "messages": [msg],
+        "stream": False,
+        "options": {"temperature": temperature},
+    }
+    if expect_json:
+        payload["format"] = "json"
+
+    status, data = http_post_json(f"{OLLAMA_BASE_URL}/api/chat", payload, timeout=120)
+    if status == 200:
+        text = (data.get("message", {}).get("content") or "").strip()
+        if text:
+            return text, f"Yerel Ollama ({chosen})"
+    raise RuntimeError(f"Ollama ({chosen}): HTTP {status}")
+
+
+def discover_gemini_models(api_key):
+    now = time.time()
+    if _GEMINI_MODEL_CACHE["models"] and (now - _GEMINI_MODEL_CACHE["ts"]) < 600:
+        return _GEMINI_MODEL_CACHE["models"]
+    status, data = http_get_json(
+        f"https://generativelanguage.googleapis.com/v1beta/models?key={urllib.parse.quote(api_key)}",
+        timeout=8,
+    )
+    if status == 200 and isinstance(data.get("models"), list):
+        valid = []
+        for m in data["models"]:
+            name = (m.get("name") or "").replace("models/", "")
+            methods = m.get("supportedGenerationMethods") or []
+            if "generateContent" not in methods:
+                continue
+            low = name.lower()
+            if "flash" in low and "tts" not in low and "image" not in low and "audio" not in low and "embedding" not in low:
+                valid.append(name)
+        if valid:
+            # Prefer flash-lite / flash-latest for speed
+            valid.sort(key=lambda n: (0 if "flash-lite" in n else (1 if "flash-latest" in n else 2), n))
+            _GEMINI_MODEL_CACHE["models"] = valid[:4]
+            _GEMINI_MODEL_CACHE["ts"] = now
+            return _GEMINI_MODEL_CACHE["models"]
+    return ["gemini-flash-lite-latest", "gemini-flash-latest", "gemini-2.5-flash"]
+
+
 def call_gemini(api_key, prompt, images, expect_json, temperature):
-    models = ["gemini-2.5-flash", "gemini-2.0-flash"]
+    models = discover_gemini_models(api_key)
     parts = [{"text": prompt}]
     for img in images:
         mime, b64 = split_data_url(img)
@@ -85,14 +209,18 @@ def call_gemini(api_key, prompt, images, expect_json, temperature):
     last_err = "Gemini yanıt vermedi."
     for model in models:
         url = f"https://generativelanguage.googleapis.com/v1beta/models/{urllib.parse.quote(model)}:generateContent?key={urllib.parse.quote(api_key)}"
-        payload = {
-            "contents": [{"role": "user", "parts": parts}],
-            "generationConfig": {"temperature": temperature},
-        }
+        gen_cfg = {"temperature": temperature}
         if expect_json:
-            payload["generationConfig"]["responseMimeType"] = "application/json"
+            gen_cfg["responseMimeType"] = "application/json"
+        if "3" in model or "latest" in model:
+            gen_cfg["thinkingConfig"] = {"thinkingLevel": "minimal"}
 
-        status, data = http_post_json(url, payload, timeout=60)
+        payload = {"contents": [{"role": "user", "parts": parts}], "generationConfig": gen_cfg}
+        status, data = http_post_json(url, payload, timeout=40)
+        if status == 400 and "thinkingConfig" in gen_cfg:
+            gen_cfg.pop("thinkingConfig", None)
+            status, data = http_post_json(url, payload, timeout=40)
+
         if status == 200:
             cands = data.get("candidates") or []
             if cands:
@@ -183,59 +311,6 @@ def call_openai_compat(base_url, api_key, models, provider_label, prompt, images
     raise RuntimeError(last_err)
 
 
-def http_post_raw(url, payload, headers=None, timeout=55):
-    body = json.dumps(payload).encode("utf-8")
-    req_headers = {"Content-Type": "application/json", "User-Agent": "ArslanogluEgitimSistemleri/2.0"}
-    if headers:
-        req_headers.update(headers)
-    req = urllib.request.Request(url, data=body, headers=req_headers, method="POST")
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            return resp.status, resp.read().decode("utf-8", errors="replace")
-    except urllib.error.HTTPError as e:
-        return e.code, e.read().decode("utf-8", errors="replace")
-    except Exception as e:
-        return 0, str(e)
-
-
-def call_pollinations_free(prompt, expect_json, temperature):
-    """Zero-key public free AI tier (text-only) using minimal payload + rate-limit detection."""
-    full_prompt = (
-        "Yalnızca geçerli Türkçe JSON döndür. Markdown veya ekstra metin yazma.\n\n" + prompt
-        if expect_json
-        else prompt
-    )
-    payload = {
-        "model": "openai",
-        "messages": [{"role": "user", "content": full_prompt}],
-    }
-
-    for attempt in range(2):
-        status, raw = http_post_raw("https://text.pollinations.ai/", payload, timeout=55)
-        text = (raw or "").strip()
-        if "Free limit reached" in text or status in (402, 429):
-            m = re.search(r"wait (\d+) seconds|Retry after (\d+)s", text, re.I)
-            wait_s = int(m.group(1) or m.group(2)) if m else 0
-            if attempt == 0 and 0 < wait_s <= 20:
-                time.sleep(wait_s + 1)
-                continue
-            raise RuntimeError(
-                f"Ücretsiz genel AI bekleme süresinde ({wait_s or 45} sn). Biraz bekleyip tekrar deneyin veya Netlify AI Gateway / sunucu anahtarı ile sınırsız Gemini-Claude modunu kullanın."
-            )
-        if status == 200 and text:
-            try:
-                parsed = json.loads(text)
-                if isinstance(parsed, dict) and "choices" in parsed:
-                    text = (parsed["choices"][0].get("message", {}).get("content") or "").strip()
-            except Exception:
-                pass
-            if text:
-                return text, "Ücretsiz Bulut AI (Otomatik)"
-
-        raise RuntimeError(f"Ücretsiz Bulut AI (HTTP {status}): {text[:220]}")
-    raise RuntimeError("Ücretsiz Bulut AI yanıt vermedi.")
-
-
 def execute_failover_chain(req_body):
     prompt = str(req_body.get("prompt") or "").strip()
     images = req_body.get("images") or []
@@ -249,6 +324,15 @@ def execute_failover_chain(req_body):
 
     attempts = []
 
+    # 0) Local Ollama (100% offline, zero quota if running!)
+    try:
+        ollama_models = detect_ollama_models()
+        if ollama_models:
+            text, label = call_ollama(prompt, images, expect_json, temperature)
+            return {"ok": True, "text": text, "provider": label, "attempts": attempts}
+    except Exception as e:
+        attempts.append({"provider": "Yerel Ollama", "error": str(e)})
+
     # 1) Google Gemini (1. Öncelik)
     gemini_key = get_key("GEMINI_API_KEY", "gemini")
     if gemini_key:
@@ -257,8 +341,6 @@ def execute_failover_chain(req_body):
             return {"ok": True, "text": text, "provider": label, "attempts": attempts}
         except Exception as e:
             attempts.append({"provider": "Google Gemini", "error": str(e)})
-    else:
-        attempts.append({"provider": "Google Gemini", "skipped": True, "reason": "Sunucu anahtarı tanımlı değil"})
 
     # 2) Anthropic Claude (2. Öncelik)
     claude_key = get_key("ANTHROPIC_API_KEY", "claude")
@@ -268,10 +350,8 @@ def execute_failover_chain(req_body):
             return {"ok": True, "text": text, "provider": label, "attempts": attempts}
         except Exception as e:
             attempts.append({"provider": "Anthropic Claude", "error": str(e)})
-    else:
-        attempts.append({"provider": "Anthropic Claude", "skipped": True, "reason": "Sunucu anahtarı tanımlı değil"})
 
-    # 3) OpenRouter Ücretsiz Modeller (3. Öncelik)
+    # 3) OpenRouter Ücretsiz
     openrouter_key = get_key("OPENROUTER_API_KEY", "openrouter")
     if openrouter_key:
         or_models = (
@@ -295,7 +375,7 @@ def execute_failover_chain(req_body):
         except Exception as e:
             attempts.append({"provider": "OpenRouter Ücretsiz", "error": str(e)})
 
-    # 4) Groq Ücretsiz Kota (4. Öncelik)
+    # 4) Groq Ücretsiz
     groq_key = get_key("GROQ_API_KEY", "groq")
     if groq_key:
         groq_models = (
@@ -318,7 +398,7 @@ def execute_failover_chain(req_body):
         except Exception as e:
             attempts.append({"provider": "Groq Ücretsiz", "error": str(e)})
 
-    # 5) OpenAI (5. Öncelik)
+    # 5) OpenAI
     openai_key = get_key("OPENAI_API_KEY", "openai")
     if openai_key:
         try:
@@ -336,24 +416,25 @@ def execute_failover_chain(req_body):
         except Exception as e:
             attempts.append({"provider": "OpenAI", "error": str(e)})
 
-    # 6) Ücretsiz Anahtarsız Genel Bulut AI (Metin istekleri için sıfır anahtar!)
-    if not has_images:
-        try:
-            text, label = call_pollinations_free(prompt, expect_json, temperature)
-            return {"ok": True, "text": text, "provider": label, "attempts": attempts}
-        except Exception as e:
-            attempts.append({"provider": "Ücretsiz Bulut AI", "error": str(e)})
-    else:
+    # 6) Cloudflare Worker Fallback (handles server-side Gemini/Claude/Cloudflare AI seamlessly!)
+    if CLOUDFLARE_WORKER_URL:
+        status, data = http_post_json(CLOUDFLARE_WORKER_URL, req_body, timeout=55)
+        if status == 200 and data.get("ok") and data.get("text"):
+            return {
+                "ok": True,
+                "text": data["text"],
+                "provider": data.get("provider") or "ARSLANOĞLU Bulut AI",
+                "attempts": attempts + (data.get("attempts") or []),
+            }
         attempts.append({
-            "provider": "Ücretsiz Bulut AI",
-            "skipped": True,
-            "reason": "Görsel okuma için istemci içi Türkçe OCR yedeğine geçiliyor",
+            "provider": "ARSLANOĞLU Bulut AI",
+            "error": data.get("error") if isinstance(data, dict) else f"HTTP {status}",
         })
 
     return {
         "ok": False,
         "needsLocalOcrFallback": has_images,
-        "error": "Tüm sunucu yapay zeka sağlayıcıları şu an meşgul veya görsel modu için yerel OCR yedeği gerekiyor.",
+        "error": "Yapay zeka sağlayıcıları şu an yanıt vermedi. Fotoğraf tarama için yerel sınırsız OCR motoru zaten aktiftir; soru/cevap üretimi için Ollama veya internet bağlantısını kontrol edin.",
         "attempts": attempts,
     }
 
@@ -364,7 +445,14 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
 
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         super().end_headers()
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self.end_headers()
 
     def _send_json(self, code, obj):
         raw = json.dumps(obj, ensure_ascii=False).encode("utf-8")
@@ -374,28 +462,114 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(raw)
 
+    def _read_json_body(self):
+        length = int(self.headers.get("Content-Length", "0"))
+        if length <= 0:
+            return {}
+        return json.loads(self.rfile.read(length).decode("utf-8"))
+
     def do_GET(self):
-        if self.path == "/api/ai/status":
+        path = urllib.parse.urlparse(self.path).path
+
+        if path == "/api/ocr/status":
+            if ocr_engine is None:
+                return self._send_json(200, {
+                    "ok": False,
+                    "error": f"Yerel OCR modülü yüklenemedi: {_OCR_IMPORT_ERROR}",
+                    "engines": [],
+                })
+            info = ocr_engine.get_ocr_engine_status()
+            info["ollamaModels"] = detect_ollama_models()
+            info["desktopMode"] = True
+            return self._send_json(200, info)
+
+        if path == "/api/ai/status":
+            ollama_models = detect_ollama_models()
+            ocr_info = ocr_engine.get_ocr_engine_status() if ocr_engine else {"ok": False}
             providers = [
-                {"id": "gemini", "name": "Google Gemini", "priority": 1, "serverReady": bool(os.environ.get("GEMINI_API_KEY")), "vision": True},
+                {
+                    "id": "local-ocr",
+                    "name": ocr_info.get("primaryEngine") or "Yerel Masaüstü Türkçe OCR",
+                    "priority": 0,
+                    "serverReady": bool(ocr_info.get("ok")),
+                    "vision": True,
+                    "unlimited": True,
+                },
+                {
+                    "id": "ollama",
+                    "name": f"Yerel Ollama ({ollama_models[0]})" if ollama_models else "Yerel Ollama (Kuruluysa Sınırsız Çevrimdışı)",
+                    "priority": 0,
+                    "serverReady": bool(ollama_models),
+                    "vision": False,
+                },
+                {"id": "gemini", "name": "Google Gemini", "priority": 1, "serverReady": bool(os.environ.get("GEMINI_API_KEY") or CLOUDFLARE_WORKER_URL), "vision": True},
                 {"id": "claude", "name": "Anthropic Claude", "priority": 2, "serverReady": bool(os.environ.get("ANTHROPIC_API_KEY")), "vision": True},
                 {"id": "openrouter", "name": "OpenRouter Ücretsiz", "priority": 3, "serverReady": bool(os.environ.get("OPENROUTER_API_KEY")), "vision": True},
                 {"id": "groq", "name": "Groq Ücretsiz", "priority": 4, "serverReady": bool(os.environ.get("GROQ_API_KEY")), "vision": True},
-                {"id": "openai", "name": "OpenAI", "priority": 5, "serverReady": bool(os.environ.get("OPENAI_API_KEY")), "vision": True},
-                {"id": "free-cloud", "name": "Ücretsiz Anahtarsız AI + Yerel Türkçe OCR", "priority": 6, "serverReady": True, "vision": False},
+                {"id": "cloudflare-ai", "name": "ARSLANOĞLU Bulut AI Yedeği", "priority": 6, "serverReady": bool(CLOUDFLARE_WORKER_URL), "vision": True},
             ]
-            return self._send_json(200, {"ok": True, "mode": "local-proxy", "providers": providers})
+            return self._send_json(200, {
+                "ok": True,
+                "mode": "local-desktop",
+                "localOcr": ocr_info,
+                "providers": providers,
+            })
+
         return super().do_GET()
 
     def do_POST(self):
-        if self.path == "/api/ai":
+        path = urllib.parse.urlparse(self.path).path
+
+        if path in ("/api/ocr/extract-page", "/api/ocr/extract-crop"):
+            if ocr_engine is None:
+                return self._send_json(503, {"ok": False, "error": f"Yerel OCR motoru hazır değil: {_OCR_IMPORT_ERROR}"})
             try:
-                length = int(self.headers.get("Content-Length", "0"))
-                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                body = self._read_json_body()
+                img_url = body.get("imageDataUrl") or ""
+                opt_count = int(body.get("optionCount", 4))
+                detect_figs = bool(body.get("detectFigures", True))
+                single_crop = (path == "/api/ocr/extract-crop") or bool(body.get("singleCrop", False))
+                result = ocr_engine.extract_questions_from_data_url(
+                    img_url,
+                    option_count=opt_count,
+                    single_crop=single_crop,
+                    detect_figures=detect_figs,
+                )
+                return self._send_json(200 if result.get("ok") else 422, result)
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": f"Yerel OCR hatası: {e}"})
+
+        if path == "/api/ocr/whiten":
+            if ocr_engine is None:
+                return self._send_json(503, {"ok": False, "error": "Görüntü temizleme motoru hazır değil."})
+            try:
+                body = self._read_json_body()
+                img_url = body.get("imageDataUrl") or ""
+                mode = body.get("mode", "color")
+                cleaned = ocr_engine.whiten_data_url(img_url, mode=mode)
+                return self._send_json(200, {"ok": True, "imageDataUrl": cleaned})
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": f"Kağıt beyazlatma hatası: {e}"})
+
+        if path == "/api/ocr/answer-key":
+            if ocr_engine is None:
+                return self._send_json(503, {"ok": False, "error": "Yerel OCR motoru hazır değil."})
+            try:
+                body = self._read_json_body()
+                img_url = body.get("imageDataUrl") or ""
+                res = ocr_engine.extract_answer_key_from_data_url(img_url)
+                return self._send_json(200 if res.get("ok") else 422, res)
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": f"Cevap anahtarı okuma hatası: {e}"})
+
+        if path == "/api/ai":
+            try:
+                body = self._read_json_body()
             except Exception as e:
                 return self._send_json(400, {"ok": False, "error": f"Geçersiz istek: {e}"})
             result = execute_failover_chain(body)
             return self._send_json(200 if result.get("ok") else 503, result)
+
         return self._send_json(404, {"ok": False, "error": "Bilinmeyen uç nokta"})
 
     def log_message(self, fmt, *args):
@@ -408,10 +582,26 @@ class ReusableTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     daemon_threads = True
 
 
+def start_server_background(host=HOST, port=PORT):
+    """Start HTTP + Local OCR server in a daemon thread and return (httpd, actual_port)."""
+    load_dotenv()
+    # Try preferred port, then fall back to OS-assigned free port
+    try:
+        httpd = ReusableTCPServer((host, port), AppHandler)
+    except OSError:
+        httpd = ReusableTCPServer((host, 0), AppHandler)
+    actual_port = httpd.server_address[1]
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    return httpd, actual_port
+
+
 if __name__ == "__main__":
     load_dotenv()
+    ocr_stat = ocr_engine.get_ocr_engine_status() if ocr_engine else {"ok": False}
     with ReusableTCPServer((HOST, PORT), AppHandler) as httpd:
-        print(f"ARSLANOĞLU Eğitim Sistemleri sunucusu çalışıyor: http://{HOST}:{PORT}/", flush=True)
+        print(f"ARSLANOĞLU Eğitim Sistemleri Masaüstü Sunucusu: http://{HOST}:{PORT}/", flush=True)
+        print(f"Yerel OCR Motoru: {ocr_stat.get('primaryEngine') or 'Devre Dışı'}", flush=True)
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:

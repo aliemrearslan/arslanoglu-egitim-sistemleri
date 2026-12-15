@@ -4,12 +4,74 @@
 
 window.ArslanogluAI = (() => {
   const DEFAULT_PROXY_URL = 'https://arslanoglu-egitim-ai.emre46arslan.workers.dev';
-  let lastProviderUsed = 'Cloudflare AI + Çoklu Ağ';
+  let lastProviderUsed = 'ARSLANOĞLU Yerel OCR + AI Ağı';
   let serverStatusCache = null;
+  let localOcrStatusCache = null;
 
   function isStaticGithubPages() {
     const h = window.location.hostname || '';
     return h.endsWith('github.io') || window.location.protocol === 'file:';
+  }
+
+  function isLocalDesktopHost() {
+    const h = window.location.hostname || '';
+    return h === '127.0.0.1' || h === 'localhost' || h === '::1';
+  }
+
+  async function detectLocalOcr(force = false) {
+    if (!force && localOcrStatusCache !== null) return localOcrStatusCache;
+    if (isStaticGithubPages()) {
+      localOcrStatusCache = { ok: false, desktopMode: false };
+      return localOcrStatusCache;
+    }
+    try {
+      const res = await fetch('./api/ocr/status', { method: 'GET' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.ok) {
+          localOcrStatusCache = data;
+          return localOcrStatusCache;
+        }
+      }
+    } catch (_) {}
+    localOcrStatusCache = { ok: false, desktopMode: false };
+    return localOcrStatusCache;
+  }
+
+  async function whitenImage(imageDataUrl, mode = 'color') {
+    const ocr = await detectLocalOcr();
+    if (ocr && ocr.ok && ocr.hasOpenCV) {
+      try {
+        const res = await fetch('./api/ocr/whiten', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageDataUrl, mode })
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data.ok && data.imageDataUrl) return data.imageDataUrl;
+        }
+      } catch (_) {}
+    }
+    // Lightweight client-side brightness/contrast boost fallback
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onerror = () => resolve(imageDataUrl);
+      img.onload = () => {
+        const c = document.createElement('canvas');
+        c.width = img.naturalWidth || img.width;
+        c.height = img.naturalHeight || img.height;
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        try {
+          ctx.filter = mode === 'bw' ? 'grayscale(1) contrast(1.45) brightness(1.12)' : 'contrast(1.22) brightness(1.08)';
+        } catch (_) {}
+        ctx.drawImage(img, 0, 0);
+        resolve(c.toDataURL('image/png'));
+      };
+      img.src = imageDataUrl;
+    });
   }
 
   function parseJsonResponse(rawText) {
@@ -59,12 +121,15 @@ window.ArslanogluAI = (() => {
   }
 
   async function fetchServerStatus() {
-    const proxy = getActiveProxyUrl();
-    const statusEndpoint = proxy
-      ? proxy + '/status'
-      : isStaticGithubPages()
-        ? null
-        : './api/ai/status';
+    await detectLocalOcr();
+    const keys = getOptionalClientKeys();
+    const statusEndpoint = isLocalDesktopHost() && !keys.proxyUrl
+      ? './api/ai/status'
+      : getActiveProxyUrl()
+        ? getActiveProxyUrl() + '/status'
+        : isStaticGithubPages()
+          ? null
+          : './api/ai/status';
 
     if (statusEndpoint) {
       try {
@@ -333,7 +398,9 @@ window.ArslanogluAI = (() => {
       } catch (_) {}
     }
 
-    const apiEndpoint = getActiveProxyUrl() || (isStaticGithubPages() ? null : './api/ai');
+    const apiEndpoint = isLocalDesktopHost() && !keys.proxyUrl
+      ? './api/ai'
+      : (getActiveProxyUrl() || (isStaticGithubPages() ? null : './api/ai'));
 
     if (apiEndpoint) {
       try {
@@ -1090,9 +1157,45 @@ Yalnızca geçerli JSON döndür:
     return parseTurkishMcqText(cleanRaw, optionCount);
   }
 
-  // ---------- Single-Question High-Precision 1-Call Extractor (for Step-by-Step Interactive Wizard!) ----------
+  // ---------- Single-Question High-Precision Extractor (Local Zero-Quota OCR First!) ----------
   async function extractSingleQuestionFromCrop({ croppedDataUrl, sourcePageDataUrl, optionCount = 4, onStatus }) {
     if (!croppedDataUrl) throw new Error('Önce soru alanını seçin.');
+
+    // PRIORITY 1: Local Desktop Zero-Quota Open-Source / Apple Vision OCR!
+    const localOcr = await detectLocalOcr();
+    if (localOcr && localOcr.ok) {
+      if (onStatus) onStatus(`Yerel sınırsız OCR ile okunuyor (${localOcr.primaryEngine || 'Yerel OCR'})...`);
+      const res = await fetch('./api/ocr/extract-crop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageDataUrl: croppedDataUrl,
+          optionCount,
+          detectFigures: true
+        })
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.ok && data.ok && Array.isArray(data.questions) && data.questions.length) {
+        const rawQ = data.questions[0];
+        const providerName = `Yerel OCR (${localOcr.primaryEngine || data.engine || 'Sınırsız'}) · ${data.elapsedMs || 0} ms`;
+        lastProviderUsed = providerName;
+        return {
+          question: {
+            passage: String(rawQ.passage || '').trim(),
+            stem: String(rawQ.stem || '').trim(),
+            options: rawQ.options || { A: '', B: '', C: '', D: '' },
+            answer: '',
+            topicTag: '',
+            conceptNote: '',
+            solution: '',
+            imageDataUrl: rawQ.imageDataUrl || '',
+            sourcePageDataUrl: sourcePageDataUrl || croppedDataUrl
+          },
+          provider: providerName
+        };
+      }
+      throw new Error(data.error || 'Seçilen alandan metin okunamadı. Çerçeveyi genişletip tekrar deneyin.');
+    }
 
     const enhancedUrl = await new Promise((resolve) => {
       const img = new Image();
@@ -1198,6 +1301,48 @@ Yalnızca şu JSON formatında yanıt ver:
       }
 
       if (!pageQuestions.length && page.imageDataUrl) {
+        // PRIORITY 1: Local Desktop Zero-Quota OCR Engine (Apple Vision / RapidOCR / Windows OCR)
+        const localOcr = await detectLocalOcr();
+        if (localOcr && localOcr.ok) {
+          if (onStatus) onStatus(`${pageLabel}: Yerel sınırsız OCR ile taranıyor (${localOcr.primaryEngine || 'Yerel OCR'})...`);
+          const res = await fetch('./api/ocr/extract-page', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              imageDataUrl: page.imageDataUrl,
+              optionCount,
+              detectFigures: true
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (res.ok && data.ok && Array.isArray(data.questions) && data.questions.length) {
+            usedProvider = `Yerel OCR (${localOcr.primaryEngine || data.engine || 'Sınırsız'}) · ${data.elapsedMs || 0} ms`;
+            data.questions.forEach((raw) => {
+              const sq = {
+                passage: String(raw.passage || '').trim(),
+                stem: String(raw.stem || '').trim(),
+                options: raw.options || { A: '', B: '', C: '', D: '' },
+                answer: '',
+                topicTag: '',
+                conceptNote: '',
+                solution: '',
+                imageDataUrl: raw.imageDataUrl || '',
+                sourcePageDataUrl: page.imageDataUrl
+              };
+              const dupKey = (sq.stem || sq.passage || '').toLocaleLowerCase('tr-TR').replace(/\s+/g, '').slice(0, 65);
+              if ((sq.stem || sq.passage) && (!dupKey || !pageSeenKeys.has(dupKey))) {
+                if (dupKey) pageSeenKeys.add(dupKey);
+                pageQuestions.push(sq);
+                if (onQuestionReady) onQuestionReady(sq, allExtracted.length + pageQuestions.length);
+              }
+            });
+          } else {
+            throw new Error(data.error || `${pageLabel} yerel OCR ile okunamadı.`);
+          }
+        }
+      }
+
+      if (!pageQuestions.length && page.imageDataUrl) {
         const slices = await prepareVisionSlices(page.imageDataUrl, layoutMode);
 
         for (let sIdx = 0; sIdx < slices.length; sIdx++) {
@@ -1272,6 +1417,30 @@ Yalnızca geçerli JSON döndür:
 
     if (!allExtracted.length) {
       throw new Error('Yüklenen sayfalardan okunabilir çoktan seçmeli soru çıkarılamadı.');
+    }
+
+    // If user checked "includeAnswers" and questions were read via Local Zero-Quota OCR (so answers are empty),
+    // automatically generate pedagogical Konu Anlatımlı Answer Key via AI!
+    if (includeAnswers && allExtracted.some((q) => !q.answer)) {
+      try {
+        if (onStatus) onStatus(`Sorular yerel OCR ile eksiksiz alındı (${allExtracted.length} soru) → Konu anlatımlı cevap anahtarı hazırlanıyor...`);
+        const akRes = await generateAnswerKey({
+          questions: allExtracted,
+          includeSolutions: true,
+          onStatus
+        });
+        (akRes.answers || []).forEach((item) => {
+          const idx = (parseInt(item.number, 10) || 0) - 1;
+          if (allExtracted[idx]) {
+            if (item.answer) allExtracted[idx].answer = item.answer;
+            if (item.topicTag) allExtracted[idx].topicTag = item.topicTag;
+            if (item.conceptNote) allExtracted[idx].conceptNote = item.conceptNote;
+            if (item.solution) allExtracted[idx].solution = item.solution;
+          }
+        });
+      } catch (akErr) {
+        if (onStatus) onStatus(`Sorular alındı, cevap anahtarı daha sonra 'Cevap Anahtarı Hazırla' ile üretilebilir (${akErr.message})`);
+      }
     }
 
     lastProviderUsed = usedProvider || lastProviderUsed;
@@ -1394,6 +1563,23 @@ Verilen tüm soru numaraları (${batchIndices.map((i) => i + 1).join(', ')}) iç
   }
 
   async function extractAnswerKeyFromImage({ imageDataUrl, questionCount, onStatus }) {
+    // PRIORITY 1: Local Desktop Zero-Quota OCR
+    const localOcr = await detectLocalOcr();
+    if (localOcr && localOcr.ok) {
+      if (onStatus) onStatus('Cevap anahtarı yerel OCR ile okunuyor...');
+      try {
+        const res = await fetch('./api/ocr/answer-key', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ imageDataUrl })
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && data.ok && Array.isArray(data.answers) && data.answers.length) {
+          return { answers: data.answers, provider: `Yerel OCR (${localOcr.primaryEngine || data.engine})` };
+        }
+      } catch (_) {}
+    }
+
     const prompt = `Bu fotoğraftaki cevap anahtarını oku. Soru numaraları ve karşılık gelen doğru şık harflerini (A, B, C, D veya E) çıkar.
 Toplam soru sayısı yaklaşık ${questionCount}.
 Yalnızca şu JSON formatında yanıt ver:
@@ -1461,6 +1647,8 @@ Yalnızca şu JSON formatında yanıt ver:
 
   return {
     compressImageFile,
+    detectLocalOcr,
+    whitenImage,
     fetchServerStatus,
     getLastProvider,
     testConnection,

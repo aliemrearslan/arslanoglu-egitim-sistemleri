@@ -262,6 +262,10 @@
               </div>
             </div>
 
+            <div id="local-ocr-banner" style="display:none; background:#ecfdf5; border:1px solid #6ee7b7; color:#065f46; border-radius:10px; padding:9px 12px; margin-bottom:10px; font-size:12.5px; font-weight:600;">
+              🖥️ Yerel Masaüstü OCR Motoru Aktif — Sınırsız Kota · Çevrimdışı · Otomatik Şekil Kırpma
+            </div>
+
             <div class="upload-zone" id="photo-dropzone">
               <div style="font-size:30px;">📸</div>
               <div class="upload-zone-title">Çoklu Soru Fotoğrafı veya Test PDF'i Yükle</div>
@@ -775,6 +779,12 @@
         <div class="form-group" style="display:flex; align-items:flex-end;">
           <button class="btn btn-outline btn-block btn-sm" id="btn-crop-all">Tümünü Seç</button>
         </div>
+        <div class="form-group full">
+          <label class="check-row">
+            <input type="checkbox" id="crop-whiten" checked>
+            <span>✨ Kağıdı Beyazlat &amp; Gölge Temizle (Tarayıcı Netliği)</span>
+          </label>
+        </div>
       </div>
       <button class="btn btn-gold btn-block" id="btn-crop-confirm">➕ Kırpılan Görseli Soru Olarak Ekle</button>
     </div>
@@ -804,16 +814,24 @@
         <canvas id="step-crop-canvas"></canvas>
       </div>
 
-      <div class="btn-row" style="margin-bottom:10px;">
+      <div class="btn-row" style="margin-bottom:8px;">
         <button type="button" class="btn btn-gold" id="btn-step-read-one">✨ Bu Soruyu Oku</button>
-        <button type="button" class="btn btn-outline" id="btn-step-add-visual">🖼️ Birebir Görsel Ekle</button>
+        <button type="button" class="btn btn-outline" id="btn-step-add-visual">🖼️ Beyazlat &amp; Birebir Görsel Ekle</button>
       </div>
+      <label class="check-row" style="margin-bottom:8px;">
+        <input type="checkbox" id="step-whiten" checked>
+        <span style="font-size:12px;">✨ Görsel eklerken sarı kağıt ve gölgeleri otomatik beyazlat</span>
+      </label>
 
       <!-- Instant Preview & Confirm Box for the Current Scanned Question -->
       <div id="step-draft-box" style="display:none; border:1.5px solid var(--gold); background:var(--gold-bg); border-radius:12px; padding:12px; margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
           <strong style="font-size:13.5px; color:var(--obsidian);">✅ Okunan Soru Önizlemesi (Gerekirse Düzenleyin)</strong>
           <button type="button" class="btn btn-outline btn-sm" id="btn-step-discard-draft">Vazgeç</button>
+        </div>
+        <div id="step-d-fig-wrap" style="display:none; margin-bottom:8px; text-align:center; background:#fff; border:1px solid var(--border); border-radius:8px; padding:6px;">
+          <div style="font-size:11px; font-weight:700; color:var(--success); margin-bottom:4px;">🖼️ Otomatik Algılanan &amp; Beyazlatılan Soru Görseli</div>
+          <img id="step-d-fig-preview" alt="Soru görseli" style="max-width:100%; max-height:130px; border-radius:4px;">
         </div>
         <div class="form-group">
           <label class="field-label" for="step-d-passage">Üst Metin / 1-4 Maddeler / Puanlama Bilgisi</label>

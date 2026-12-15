@@ -1,0 +1,6 @@
+pillow>=10.0.0
+numpy>=1.26.0
+opencv-python-headless>=4.9.0
+pywebview>=5.0.0
+# Windows/Linux için açık kaynak PaddleOCR ONNX (Python 3.10-3.13'te otomatik kurulur):
+# rapidocr-onnxruntime>=1.2.0

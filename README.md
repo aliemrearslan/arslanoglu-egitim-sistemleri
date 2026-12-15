@@ -1,25 +1,45 @@
-# ARSLANOĞLU Eğitim Sistemleri
+# ARSLANOĞLU Eğitim Sistemleri — Masaüstü & Web Soru Bankası Uygulaması
+
 **Geliştirici Kuruluş:** ARSLANOĞLU YAZILIM & BİLİŞİM SİSTEMLERİ
 
-Öğrenciler için iki sütunlu soru bankası formatında çalışma kağıdı hazırlayan, ders kitabı PDF'lerinden ve çoklu soru sayfalarından yapay zeka ile soru çıkarabilen, otomatik kalite kontrol ve sayfa dengeleme yapan, arka sayfaya cevap anahtarı ekleyen ve **PDF (.pdf)** ile **Word (.docx)** çıktı üreten mobil web uygulaması (**PWA**).
+Öğretmenler için fotoğraftan, ders kitabı PDF'sinden veya konu/seviye belirterek **iki sütunlu A4 soru bankası** ve **öğrenciye konu anlatımlı arka sayfa cevap anahtarı** hazırlayan, otomatik kalite kontrol yapan ve baskıya hazır **PDF (.pdf)** ile düzenlenebilir **Microsoft Word (.docx)** çıktısı veren uygulama.
 
-## Öne Çıkan Özellikler
-- **✨ Yapay Zeka ile Soru Üretimi:** Konu, sınıf/sınav seviyesi (İlkokul, Ortaokul, LGS, Lise, TYT/AYT, KPSS, YÖKDİL), 4/5 şık ve zorluk seçimiyle özgün sorular ve cevap anahtarı.
-- **📚 Ders Kitabı PDF Kütüphanesi:** Ders kitapları uygulama hafızasına (**IndexedDB**) kaydedilir; kitap içi konu araması veya sayfa aralığı seçimiyle doğrudan kitaptan soru ve cevap anahtarı üretilir.
-- **📷 Çoklu Soru Sayfası Toplu Tarama & Yeniden Dizayn:** Tek fotoğraftaki veya test PDF'indeki tüm sorular toplu çıkarılıp **ARSLANOĞLU Eğitim Sistemleri** iki sütunlu taslağında yeniden dizilir.
-- **✅ Otomatik Kalite Kontrol & Düzeltme Döngüsü:** Eksik/tekrar eden şık, sayfa/sütun taşması ve yetim sayfa denetimi yapar; hatalı soruları otomatik düzeltir ve sütunları dengeler.
-- **🤖 Sıralı Çoklu Yapay Zeka Geçişi:** `1. Google Gemini → 2. Anthropic Claude → 3. OpenRouter Ücretsiz → 4. Groq Ücretsiz → 5. OpenAI → 6. Ücretsiz Bulut AI + Yerel Türkçe OCR`.
-- **📕 PDF & 📘 Word (.docx) Çıktısı:** Her sayfanın **sütun ortasında** `ARSLANOĞLU Eğitim Sistemleri` dikey vurgusu, **sayfa altında** `ARSLANOĞLU YAZILIM & BİLİŞİM SİSTEMLERİ` altbilgisi, Word'de bölünemez `<w:cantSplit/>` soru blokları ve arka sayfada **CEVAP ANAHTARI**.
+---
 
-## GitHub Pages Üzerinden Canlı Yayın (Telefon Uygulaması)
-1. Bu depo GitHub'a (`main` dalına) gönderildiğinde `.github/workflows/pages.yml` iş akışı uygulamayı otomatik olarak **GitHub Pages** üzerinde yayınlar.
-2. GitHub depo ayarlarından **Settings → Pages → Source: GitHub Actions** seçildiğinde uygulamanız şu adreste canlı olur:
-   `https://aliemrearslan.github.io/arslanoglu-egitim-sistemleri/`
-3. **Telefona Uygulama Olarak Kurma:**
-   - **iPhone (Safari):** Paylaş simgesi → **Ana Ekrana Ekle**
-   - **Android (Chrome):** Menü (⋮) → **Uygulamayı Yükle / Ana Ekrana Ekle**
+## 🖥️ Masaüstü Sürüm (Mac & Windows) — Sınırsız Yerel OCR
 
-## İsteğe Bağlı: Tüm Öğretmenler İçin Ortak Sıfır-Anahtar AI Proxy
-GitHub Pages statik barındırma sunduğu için, tüm okul öğretmenlerinin anahtar girmeden ortak Gemini/Claude kullanmasını isterseniz:
-- [worker/ai-proxy.js](worker/ai-proxy.js) dosyasını ücretsiz Cloudflare Workers'a yapıştırıp `GEMINI_API_KEY` / `ANTHROPIC_API_KEY` ekleyin ve Worker adresini uygulama ayarlarındaki **Kurumsal AI Proxy** alanına yazın; veya
-- Yerel ağda `python3 server.py` ile çalıştırıp `.env` dosyasını kullanın.
+Bulut fotoğraf kota sınırlarına takılmadan, yüksek doğrulukla ve çevrimdışı Türkçe okuma yapar:
+
+- **macOS:** Yerleşik **Apple Vision Neural Engine (`tr-TR`)** (~0.3 sn/sayfa, sıfır model indirme)
+- **Windows:** Açık kaynak **RapidOCR (PaddleOCR v4 ONNX)** + yerleşik **Windows WinRT Türkçe OCR**
+- **CamScanner Tarzı Kağıt Beyazlatıcı (OpenCV):** Fotoğraflardaki sarı kağıt tonu ve gölgeleri temizleyip `#FFFFFF` baskı beyazına çevirir.
+- **Otomatik Şekil / Grafik / Harita Kırpma:** Soru içindeki görselleri otomatik algılayıp temizleyerek soruya ekler.
+- **Koordinat Tabanlı 1/2 Sütun Ayrıştırıcı:** Sol-sağ sütunları asla karıştırmaz; soru içi `1-4` / `I-IV` maddelerini, `+10 / -5` puanlama kurallarını ve en alttaki soru kökünü kelimesi kelimesine korur.
+- **İsteğe Bağlı Yerel Ollama Desteği:** Bilgisayarınızda [Ollama](https://ollama.com) kuruluysa (`qwen2.5` / `gemma3` vb.), cevap anahtarı ve sıfırdan soru üretimi de %100 çevrimdışı ve sınırsız çalışır.
+
+### macOS'ta Başlatma (Tek Tık)
+1. Klasördeki **`Baslat_Mac.command`** dosyasına çift tıklayın (ilk açılışta ortamı otomatik kurar ve yerel uygulamayı pencerede açar).
+2. İsterseniz terminalden de çalıştırabilirsiniz:
+   ```bash
+   ./Baslat_Mac.command
+   ```
+
+### Windows'ta Başlatma (Tek Tık)
+1. [Python 3.11–3.13](https://www.python.org/downloads/) kurulu olduğundan emin olun (*"Add Python to PATH"* işaretli).
+2. Klasördeki **`Baslat_Windows.bat`** dosyasına çift tıklayın.
+
+### Tek Dosya Uygulama Paketleme (.app / .exe)
+```bash
+.venv/bin/python -m pip install pyinstaller
+.venv/bin/python build_desktop.py
+```
+Çıktı `dist/ArslanogluEgitimSistemleri` klasöründe oluşur.
+
+---
+
+## 🌐 Mobil / Web (PWA) Sürümü
+Canlı adres: https://aliemrearslan.github.io/arslanoglu-egitim-sistemleri/
+
+---
+
+**ARSLANOĞLU YAZILIM & BİLİŞİM SİSTEMLERİ** © ARSLANOĞLU Eğitim Sistemleri
