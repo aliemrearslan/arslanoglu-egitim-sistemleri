@@ -736,39 +736,59 @@ Yalnızca şu JSON formatında yanıt ver:
     const text = String(rawText || '').replace(/\r/g, '').trim();
     if (!text) return [];
 
-    // 1) Primary: ===SORU=== delimited blocks
-    if (text.includes('===SORU')) {
-      const blocks = text.split(/===SORU[^=\n]*===/i).map((b) => b.trim()).filter(Boolean);
+    // 1) Primary: ===SORU=== delimited blocks (accepts both ASCII and Turkish O/Ö, I/İ, C/Ç, U/Ü field headers!)
+    if (/===\s*SORU/i.test(text)) {
+      const blocks = text.split(/===\s*SORU[^=\n]*===/i).map((b) => b.trim()).filter(Boolean);
+      const headerStop =
+        '(?:MET[Iİ]N|PARAGRAF|G[OÖ]RSEL_VAR|G[OÖ]RSEL_A[CÇ]IKLAMA|G[OÖ]RSEL_KUTU|K[OÖ]K|SORU_K[OÖ]K[UÜ]|A|B|C|D|E)';
       const out = [];
       for (const blk of blocks) {
-        const readField = (name) => {
+        const readField = (pattern) => {
           const re = new RegExp(
-            `(?:^|\\n)\\s*${name}\\s*:\\s*([\\s\\S]*?)(?=\\n\\s*(?:METIN|PARAGRAF|GORSEL_VAR|GORSEL_ACIKLAMA|GORSEL_KUTU|KOK|SORU_KOKU|A|B|C|D|E)\\s*:|$)`,
+            `(?:^|\\n)\\s*(?:${pattern})\\s*:\\s*([\\s\\S]*?)(?=\\n\\s*${headerStop}\\s*:|$)`,
             'i'
           );
           const m = blk.match(re);
           return m ? m[1].trim() : '';
         };
 
-        const passage = (readField('METIN') || readField('PARAGRAF')).replace(/^YOK$/i, '').trim();
-        const stem = (readField('KOK') || readField('SORU_KOKU')).trim();
-        const gorselVarRaw = readField('GORSEL_VAR');
+        const stripMetaLeaks = (val) =>
+          String(val || '')
+            .replace(/^\s*G[OÖ]RSEL_(?:VAR|KUTU|A[CÇ]IKLAMA)\s*:.*$/gim, '')
+            .replace(/\n{3,}/g, '\n\n')
+            .trim();
+
+        let passage = stripMetaLeaks(readField('MET[Iİ]N|PARAGRAF')).replace(/^YOK$/i, '').trim();
+        let stem = stripMetaLeaks(readField('K[OÖ]K|SORU_K[OÖ]K[UÜ]')).replace(/^YOK$/i, '').trim();
+        const gorselVarRaw = readField('G[OÖ]RSEL_VAR');
         const hasVisual = /^evet|true|var$/i.test(gorselVarRaw);
-        const visualDescription = readField('GORSEL_ACIKLAMA').replace(/^YOK$/i, '').trim();
-        const boxRaw = readField('GORSEL_KUTU');
+        const visualDescription = readField('G[OÖ]RSEL_A[CÇ]IKLAMA').replace(/^YOK$/i, '').trim();
+        const boxRaw = readField('G[OÖ]RSEL_KUTU');
         let visualBox = null;
         const boxNums = boxRaw.match(/\d+(?:\.\d+)?/g);
         if (boxNums && boxNums.length === 4) {
           visualBox = boxNums.map(Number);
         }
 
+        // If Vision put passage + question stem together under METIN and left KOK blank, split cleanly!
+        if (!stem && passage) {
+          const lines = passage.split('\n').map((l) => l.trim()).filter(Boolean);
+          if (lines.length >= 2 && /(\?|hangisi|hangisinde|söylenemez|ulaşılamaz|çıkarılamaz|değildir)\.?$/i.test(lines[lines.length - 1])) {
+            stem = lines.pop();
+            passage = lines.join('\n');
+          } else {
+            stem = passage;
+            passage = '';
+          }
+        }
+
         const options = {
-          A: readField('A').replace(/^[A]\s*[).]\s*/, '').trim(),
-          B: readField('B').replace(/^[B]\s*[).]\s*/, '').trim(),
-          C: readField('C').replace(/^[C]\s*[).]\s*/, '').trim(),
-          D: readField('D').replace(/^[D]\s*[).]\s*/, '').trim()
+          A: stripMetaLeaks(readField('A')).replace(/^[A]\s*[).]\s*/, '').trim(),
+          B: stripMetaLeaks(readField('B')).replace(/^[B]\s*[).]\s*/, '').trim(),
+          C: stripMetaLeaks(readField('C')).replace(/^[C]\s*[).]\s*/, '').trim(),
+          D: stripMetaLeaks(readField('D')).replace(/^[D]\s*[).]\s*/, '').trim()
         };
-        const optE = readField('E').replace(/^[E]\s*[).]\s*/, '').trim();
+        const optE = stripMetaLeaks(readField('E')).replace(/^[E]\s*[).]\s*/, '').trim();
         if (optE && !/^YOK$/i.test(optE)) options.E = optE;
 
         const filledOpts = ['A', 'B', 'C', 'D', 'E'].filter((k) => options[k]).length;
@@ -824,8 +844,9 @@ Görevin YALNIZCA OCR kaynaklı bozuk karakterleri, yanlış Türkçe harfleri (
 
 KESİN KURALLAR:
 1. HİÇBİR paragrafı, cümleyi veya I-II-III öncülünü KISALTMA, SİLME veya ÖZETLEME!
-2. Sorunun anlamını ve şıkların sayısını değiştirme; yalnızca bozuk OCR yazımını düzgün Türkçeye çevir.
-3. Yalnızca şu JSON formatında yanıt ver:
+2. ÇOK ÖNEMLİ: Eğer soru "yazım yanlışı", "imla" veya "noktalama işareti" soruyorsa şıklardaki KASITLI yazım/noktalama hatalarına (ör. "bir kaç", "herkez", yanlış virgül vb.) ASLA DOKUNMA, aynen bırak!
+3. Sorunun anlamını ve şıkların sayısını değiştirme; yalnızca açık OCR hatalarını düzelt.
+4. Yalnızca şu JSON formatında yanıt ver:
 {"fixed":[{"idx":0,"passage":"","stem":"","options":{"A":"","B":"","C":"","D":""}}]}`;
 
       try {
@@ -1038,7 +1059,8 @@ Görevin: Aşağıdaki ${batchIndices.length} soruyu HİÇ HATA YAPMADAN çözme
 DOĞRULUK VE ÖĞRETİCİLİK KURALLARI (ÇOK ÖNEMLİ!):
 1. Önce her sorunun paragrafını, öncüllerini (I-II-III), görsel açıklamasını ve TÜM şıklarını (A, B, C, D, varsa E) dikkatle analiz et.
 2. Sakın tahmin yapma veya uydurma bilgi ekleme! Seçtiğin "answer" harfi, çözümde açıkladığın doğru seçenekle %100 aynı harf olmalıdır.
-3. Her soru için mutlaka şu 4 alanı doldur:
+3. ASLA İNGİLİZCE KELİME KULLANMA (ör. "literal", "context" gibi kelimeler yerine saf Türkçe: "gerçek anlam", "bağlam" kullan).
+4. Her soru için mutlaka şu 4 alanı doldur:
    - "topicTag": Sorunun ait olduğu kısa konu/kazanım adı (ör. "Eksen Eğikliği ve Mevsimler", "Cümlede Neden-Sonuç").
    - "conceptNote": **Öğrenciye Konu Özeti / Ders Notu** (2-3 net, öğretici cümleyle bu soruyu çözmek için bilinmesi gereken temel kuralı/kavramı anlat; öğrenci bunu okuyunca konuyu kavramalı!).
    - "solution": **Adım Adım Çözüm ve Şık Analizi** (Doğru şıkkın neden doğru olduğunu ve diğer önemli şıkların neden yanlış olduğunu net, anlaşılır ve doğru Türkçe ile açıkla).

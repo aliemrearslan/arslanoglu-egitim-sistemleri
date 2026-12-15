@@ -386,11 +386,19 @@ window.ArslanogluQA = (() => {
           onProgress(`Tur ${round}: ${contentTargets.size} hatalı soru düzeltme için yapay zekaya geri gönderiliyor...`);
         }
         try {
-          const payload = Array.from(contentTargets.entries()).map(([index, reasons]) => ({
-            index,
-            question: state.questions[index],
-            detectedErrors: reasons
-          }));
+          const payload = Array.from(contentTargets.entries()).map(([index, reasons]) => {
+            const q = state.questions[index];
+            return {
+              index,
+              question: {
+                passage: q.passage || '',
+                stem: q.stem || '',
+                options: q.options || {},
+                answer: q.answer || ''
+              },
+              detectedErrors: reasons
+            };
+          });
           const repaired = await AI.repairQuestions({
             issuesPayload: payload,
             optionCount: state.meta.optionCount,
