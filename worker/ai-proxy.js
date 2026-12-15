@@ -22,6 +22,21 @@ function jsonRes(obj, status = 200) {
   });
 }
 
+function getSecret(env, keyword) {
+  if (!env || typeof env !== 'object') return '';
+  const target = keyword.toLowerCase();
+  for (const [rawKey, val] of Object.entries(env)) {
+    if (typeof val !== 'string' || !val.trim()) continue;
+    const norm = rawKey
+      .replace(/İ/g, 'I')
+      .replace(/ı/g, 'i')
+      .toLowerCase()
+      .trim();
+    if (norm.includes(target)) return val.trim();
+  }
+  return '';
+}
+
 function splitDataUrl(url) {
   const m = /^data:([^;]+);base64,(.+)$/i.exec(url || '');
   return m ? { mimeType: m[1], data: m[2] } : null;
@@ -142,6 +157,12 @@ export default {
       return new Response(null, { status: 204, headers: CORS_HEADERS });
     }
 
+    const geminiKey = getSecret(env, 'gemini') || getSecret(env, 'google_api');
+    const claudeKey = getSecret(env, 'anthropic') || getSecret(env, 'claude');
+    const openrouterKey = getSecret(env, 'openrouter');
+    const groqKey = getSecret(env, 'groq');
+    const openaiKey = getSecret(env, 'openai');
+
     const url = new URL(req.url);
     if (req.method === 'GET' && (url.pathname === '/' || url.pathname.endsWith('/status'))) {
       return jsonRes({
@@ -149,11 +170,11 @@ export default {
         app: 'ARSLANOĞLU Eğitim Sistemleri AI Ağ Geçidi',
         mode: 'cloudflare-worker',
         providers: [
-          { id: 'gemini', name: 'Google Gemini', priority: 1, serverReady: Boolean(env.GEMINI_API_KEY), vision: true },
-          { id: 'claude', name: 'Anthropic Claude', priority: 2, serverReady: Boolean(env.ANTHROPIC_API_KEY), vision: true },
-          { id: 'openrouter', name: 'OpenRouter Ücretsiz', priority: 3, serverReady: Boolean(env.OPENROUTER_API_KEY), vision: true },
-          { id: 'groq', name: 'Groq Ücretsiz', priority: 4, serverReady: Boolean(env.GROQ_API_KEY), vision: true },
-          { id: 'openai', name: 'OpenAI', priority: 5, serverReady: Boolean(env.OPENAI_API_KEY), vision: true },
+          { id: 'gemini', name: 'Google Gemini', priority: 1, serverReady: Boolean(geminiKey), vision: true },
+          { id: 'claude', name: 'Anthropic Claude', priority: 2, serverReady: Boolean(claudeKey), vision: true },
+          { id: 'openrouter', name: 'OpenRouter Ücretsiz', priority: 3, serverReady: Boolean(openrouterKey), vision: true },
+          { id: 'groq', name: 'Groq Ücretsiz', priority: 4, serverReady: Boolean(groqKey), vision: true },
+          { id: 'openai', name: 'OpenAI', priority: 5, serverReady: Boolean(openaiKey), vision: true },
           { id: 'free-cloud', name: 'Cloudflare Workers AI (Llama 4 Vision + 70B Ücretsiz)', priority: 6, serverReady: Boolean(env.AI), vision: true }
         ]
       });
@@ -172,7 +193,7 @@ export default {
     const attempts = [];
 
     // 1. Google Gemini (1. Öncelik)
-    if (env.GEMINI_API_KEY) {
+    if (geminiKey) {
       const parts = [{ text: prompt }];
       images.forEach((u) => {
         const p = splitDataUrl(u);
@@ -181,7 +202,7 @@ export default {
       for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
         try {
           const r = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(env.GEMINI_API_KEY)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
             {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
@@ -208,7 +229,7 @@ export default {
     }
 
     // 2. Anthropic Claude (2. Öncelik)
-    if (env.ANTHROPIC_API_KEY) {
+    if (claudeKey) {
       const content = [];
       images.forEach((u) => {
         const p = splitDataUrl(u);
@@ -221,7 +242,7 @@ export default {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
-              'x-api-key': env.ANTHROPIC_API_KEY,
+              'x-api-key': claudeKey,
               'anthropic-version': '2023-06-01'
             },
             body: JSON.stringify({
@@ -248,7 +269,7 @@ export default {
     // 3-5. OpenRouter / Groq / OpenAI
     const compatList = [
       {
-        key: env.OPENROUTER_API_KEY,
+        key: openrouterKey,
         url: 'https://openrouter.ai/api/v1/chat/completions',
         label: 'OpenRouter Ücretsiz',
         models: images.length
@@ -256,7 +277,7 @@ export default {
           : ['google/gemini-2.0-flash-exp:free', 'meta-llama/llama-3.3-70b-instruct:free']
       },
       {
-        key: env.GROQ_API_KEY,
+        key: groqKey,
         url: 'https://api.groq.com/openai/v1/chat/completions',
         label: 'Groq Ücretsiz',
         models: images.length
@@ -264,7 +285,7 @@ export default {
           : ['llama-3.3-70b-versatile']
       },
       {
-        key: env.OPENAI_API_KEY,
+        key: openaiKey,
         url: 'https://api.openai.com/v1/chat/completions',
         label: 'OpenAI',
         models: ['gpt-4o-mini']
