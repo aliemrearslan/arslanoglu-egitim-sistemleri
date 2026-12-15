@@ -151,6 +151,46 @@ async function tryCloudflareWorkersAI(env, prompt, images, expectJson) {
   throw new Error(lastErr);
 }
 
+let cachedGeminiModels = null;
+
+async function discoverGeminiModels(geminiKey) {
+  if (Array.isArray(cachedGeminiModels) && cachedGeminiModels.length) {
+    return cachedGeminiModels;
+  }
+  const defaults = ['gemini-3.8-flash', 'gemini-3.1-pro', 'gemini-flash-latest', 'gemini-pro-latest'];
+  try {
+    const r = await fetch('https://generativelanguage.googleapis.com/v1beta/models?pageSize=60', {
+      headers: { 'x-goog-api-key': geminiKey }
+    });
+    if (r.ok) {
+      const d = await r.json();
+      const live = (d.models || [])
+        .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+        .map((m) => String(m.name || '').replace(/^models\//, ''))
+        .filter((name) => /^gemini-/i.test(name) && !/(embedding|imagen|veo|tts|audio|live|aqa|robotics|computer-use)/i.test(name));
+
+      // Prefer newest flash & pro models (fast + accurate Vision & Turkish reasoning!)
+      const score = (name) => {
+        let s = 0;
+        const ver = name.match(/gemini-(\d+)(?:\.(\d+))?/i);
+        if (ver) s += parseInt(ver[1], 10) * 100 + (ver[2] ? parseInt(ver[2], 10) * 10 : 0);
+        if (/flash/i.test(name) && !/lite/i.test(name)) s += 35;
+        else if (/pro/i.test(name)) s += 30;
+        else if (/lite/i.test(name)) s += 10;
+        if (/latest/i.test(name)) s += 20;
+        if (/exp|preview/i.test(name)) s -= 5;
+        return s;
+      };
+      live.sort((a, b) => score(b) - score(a));
+      if (live.length) {
+        cachedGeminiModels = live.slice(0, 4);
+        return cachedGeminiModels;
+      }
+    }
+  } catch (_) {}
+  return defaults;
+}
+
 export default {
   async fetch(req, env) {
     if (req.method === 'OPTIONS') {
@@ -192,20 +232,24 @@ export default {
     const { prompt, images = [], expectJson = true, temperature = 0.3 } = body;
     const attempts = [];
 
-    // 1. Google Gemini (1. Öncelik)
+    // 1. Google Gemini (1. Öncelik — Dinamik en güncel Flash/Pro model keşfi!)
     if (geminiKey) {
       const parts = [{ text: prompt }];
       images.forEach((u) => {
         const p = splitDataUrl(u);
         if (p) parts.push({ inlineData: p });
       });
-      for (const model of ['gemini-2.5-flash', 'gemini-2.0-flash']) {
+      const geminiModels = await discoverGeminiModels(geminiKey);
+      for (const model of geminiModels) {
         try {
           const r = await fetch(
-            `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${encodeURIComponent(geminiKey)}`,
+            `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
             {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: {
+                'Content-Type': 'application/json',
+                'x-goog-api-key': geminiKey
+              },
               body: JSON.stringify({
                 contents: [{ role: 'user', parts }],
                 generationConfig: {
@@ -220,7 +264,8 @@ export default {
             const text = d?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('\n').trim();
             if (text) return jsonRes({ ok: true, text, provider: `Google Gemini (${model})`, attempts });
           } else {
-            attempts.push({ provider: `Google Gemini (${model})`, error: `HTTP ${r.status}` });
+            const errTxt = await r.text().catch(() => '');
+            attempts.push({ provider: `Google Gemini (${model})`, error: `HTTP ${r.status} ${errTxt.slice(0, 120)}` });
           }
         } catch (e) {
           attempts.push({ provider: `Google Gemini (${model})`, error: e.message });
