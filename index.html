@@ -51,6 +51,7 @@
 
         <div class="segmented" role="tablist">
           <button class="seg-btn active" data-subtab="mode-ai">✨ Yapay Zeka</button>
+          <button class="seg-btn" data-subtab="mode-notebooklm">📓 NotebookLM</button>
           <button class="seg-btn" data-subtab="mode-book">📚 Kitap PDF</button>
           <button class="seg-btn" data-subtab="mode-photo">📷 Çoklu Sayfa</button>
           <button class="seg-btn" data-subtab="mode-manual">✏️ Manuel</button>
@@ -162,6 +163,106 @@
           </div>
         </div>
 
+        <!-- SUBTAB 1N: GOOGLE NOTEBOOKLM BRIDGE (LGS TACTICS + MULTI-PDF SYNTHESIS) -->
+        <div id="mode-notebooklm" class="sub-panel">
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2 class="card-title">📓 Google NotebookLM &amp; LGS Soru Köprüsü</h2>
+                <p class="card-subtitle">Ders kitabınızı ve yardımcı kaynak PDF'lerinizi NotebookLM'ye yükleyin; aşağıdaki LGS taktikli hazır komutu tek tıkla kopyalayıp NotebookLM'den gelen soruları buraya yapıştırın — 1 saniyede ARSLANOĞLU A4 + PDF &amp; Word hazır olsun.</p>
+              </div>
+            </div>
+
+            <div style="background:#eff6ff; border:1px solid #bfdbfe; color:#1e3a8a; border-radius:10px; padding:9px 12px; margin-bottom:12px; font-size:12px; line-height:1.45;">
+              <strong>ℹ️ Neden 2 Tıklı Köprü?</strong> Google NotebookLM'nin resmi sohbet/soru çekme API'si henüz dış uygulamalara açık değildir. Bu köprü ile <strong>sıfır kota, sıfır API ücreti ve %100 hesap güvenliğiyle</strong> NotebookLM'deki tüm ders kitabı + yardımcı kaynak PDF'lerinizden LGS taktikli sorular üretip anında A4 dizgiye çevirirsiniz.
+            </div>
+
+            <div class="form-grid">
+              <div class="form-group">
+                <label class="field-label" for="nlm-subject">Ders</label>
+                <input type="text" id="nlm-subject" list="subject-suggestions" value="Türkçe" placeholder="Örn. Fen Bilimleri, Türkçe, Matematik">
+              </div>
+              <div class="form-group">
+                <label class="field-label" for="nlm-level">Sınıf / Sınav</label>
+                <select id="nlm-level">
+                  <option value="5. Sınıf (Ortaokul)">5. Sınıf (Ortaokul)</option>
+                  <option value="6. Sınıf (Ortaokul)">6. Sınıf (Ortaokul)</option>
+                  <option value="7. Sınıf (Ortaokul)">7. Sınıf (Ortaokul)</option>
+                  <option value="8. Sınıf (LGS)" selected>8. Sınıf (LGS)</option>
+                  <option value="TYT / AYT (Lise)">TYT / AYT (Lise)</option>
+                  <option value="KPSS">KPSS</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label class="field-label" for="nlm-topic">Konu / Kazanım / Ünite</label>
+                <input type="text" id="nlm-topic" placeholder="Örn. Mevsimler ve İklim, Fiilimsiler, Üslü İfadeler, DNA ve Genetik Kod">
+              </div>
+              <div class="form-group">
+                <label class="field-label" for="nlm-count">Soru Sayısı</label>
+                <input type="number" id="nlm-count" min="1" max="25" value="8">
+              </div>
+              <div class="form-group">
+                <label class="field-label" for="nlm-options">Şık Sayısı</label>
+                <select id="nlm-options">
+                  <option value="4" selected>4 Şık (A-D)</option>
+                  <option value="5">5 Şık (A-E)</option>
+                </select>
+              </div>
+              <div class="form-group full">
+                <label class="field-label" for="nlm-notebook-url">Kayıtlı NotebookLM Defter Linkiniz (İsteğe Bağlı)</label>
+                <input type="url" id="nlm-notebook-url" placeholder="https://notebooklm.google.com/notebook/... (Boşsa ana sayfa açılır)">
+              </div>
+            </div>
+
+            <div style="background:var(--surface); border:1px solid var(--border); border-radius:10px; padding:10px 12px; margin:8px 0 12px;">
+              <strong style="display:block; font-size:12.5px; color:var(--obsidian); margin-bottom:6px;">🎯 Uygulanacak LGS Soru Taktikleri &amp; Kaynak Tarama:</strong>
+              <label class="check-row" style="margin-bottom:5px;">
+                <input type="checkbox" id="nlm-tac-meb" checked>
+                <span style="font-size:12.5px;">MEB LGS Örnek Soru Üslubu (Günlük hayat senaryosu, yeni nesil çıkarım ve yorum)</span>
+              </label>
+              <label class="check-row" style="margin-bottom:5px;">
+                <input type="checkbox" id="nlm-tac-premise" checked>
+                <span style="font-size:12.5px;">Öncüllü (I–II–III / 1–4), Doğru/Yanlış puanlama ve mantık-muhakeme soruları</span>
+              </label>
+              <label class="check-row" style="margin-bottom:5px;">
+                <input type="checkbox" id="nlm-tac-multi" checked>
+                <span style="font-size:12.5px;">Ders kitabı + yardımcı kaynakları birlikte tarayarak güçlü çeldiriciler oluştur</span>
+              </label>
+              <label class="check-row">
+                <input type="checkbox" id="nlm-tac-notes" checked>
+                <span style="font-size:12.5px;">Öğrenciye konu anlatımlı ders notu + adım adım şık analizli cevap anahtarı ekle</span>
+              </label>
+            </div>
+
+            <div class="btn-row" style="margin-bottom:10px;">
+              <button type="button" class="btn btn-gold" id="btn-nlm-copy-open" style="flex:1;">📋 1. Komutu Kopyala &amp; NotebookLM'yi Aç</button>
+              <button type="button" class="btn btn-outline btn-sm" id="btn-nlm-copy-only">📋 Sadece Kopyala</button>
+            </div>
+
+            <details style="margin-bottom:14px; border:1px solid var(--border); border-radius:8px; padding:8px 10px; background:#fafbfd;">
+              <summary style="font-size:12px; font-weight:700; color:var(--text-secondary); cursor:pointer;">👁️ Oluşturulan LGS NotebookLM Komutunu Önizle</summary>
+              <pre id="nlm-prompt-preview" style="white-space:pre-wrap; font-size:11px; color:#334155; margin-top:8px; max-height:180px; overflow:auto; font-family:ui-monospace,monospace;"></pre>
+            </details>
+
+            <div style="border-top:1.5px dashed var(--border); padding-top:12px;">
+              <label class="field-label" for="nlm-paste-input">2. NotebookLM Cevabını Buraya Yapıştırın (Atıf Numaraları [1], [2] Otomatik Temizlenir)</label>
+              <textarea id="nlm-paste-input" rows="7" placeholder="NotebookLM'den kopyaladığınız soruları ve çözümleri buraya yapıştırın... (Hem ===SORU=== formatını hem de normal numaralı 1. ... A) ... Cevap: B çıktıları otomatik tanır!)"></textarea>
+              <div class="form-grid" style="margin-top:8px;">
+                <div class="form-group full">
+                  <label class="field-label" for="nlm-append-mode">Ekleme Biçimi</label>
+                  <select id="nlm-append-mode">
+                    <option value="replace" selected>Mevcut Listeyi Temizleyip Yeni Çalışma Kağıdı Oluştur</option>
+                    <option value="append">Mevcut Soruların Altına Ekle</option>
+                  </select>
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary btn-block" id="btn-nlm-parse">
+                ✨ Yapıştırılan Soruları Ayıkla &amp; ARSLANOĞLU A4 Tasarla
+              </button>
+            </div>
+          </div>
+        </div>
+
         <!-- SUBTAB 1B: TEXTBOOK PDF LIBRARY & QUESTION GENERATOR -->
         <div id="mode-book" class="sub-panel">
           <div class="card">
@@ -239,8 +340,18 @@
                 </div>
                 <div class="form-group full">
                   <label class="check-row">
+                    <input type="checkbox" id="book-lgs-tactics" checked>
+                    <span>🎯 LGS Yeni Nesil Soru Taktiklerini uygula (MEB örnek soru üslubu, öncüllü/muhakeme, güçlü çeldirici)</span>
+                  </label>
+                </div>
+                <div class="form-group full" id="book-extra-sources-wrap" style="display:none;">
+                  <label class="field-label">Yardımcı Kaynak PDF'leri de Dahil Et (Çoklu Kaynak Tarama)</label>
+                  <div id="book-extra-sources-list" style="display:flex; flex-direction:column; gap:4px; background:var(--surface); padding:8px 10px; border-radius:8px; border:1px solid var(--border); font-size:12px;"></div>
+                </div>
+                <div class="form-group full">
+                  <label class="check-row">
                     <input type="checkbox" id="book-include-answers" checked>
-                    <span>Kitap içeriğine göre cevap anahtarını ve kısa çözümleri de hazırla</span>
+                    <span>Kitap içeriğine göre konu anlatımlı cevap anahtarını ve çözümleri de hazırla</span>
                   </label>
                 </div>
               </div>

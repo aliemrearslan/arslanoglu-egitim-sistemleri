@@ -158,6 +158,26 @@
         if (parseInt($('#book-end-page').value, 10) > selectedBookFull.pageCount) {
           $('#book-end-page').value = Math.min(5, selectedBookFull.pageCount);
         }
+        // Populate supplementary PDF checkboxes when user has 2+ PDFs in memory
+        const others = books.filter((b) => b.id !== selectedBookId);
+        const extraWrap = $('#book-extra-sources-wrap');
+        const extraList = $('#book-extra-sources-list');
+        if (extraWrap && extraList) {
+          if (others.length > 0) {
+            extraWrap.style.display = 'block';
+            extraList.innerHTML = others
+              .map(
+                (b) => `<label class="check-row" style="margin:0;">
+                  <input type="checkbox" class="book-extra-cb" value="${b.id}" checked>
+                  <span>📙 ${escHtml(b.title)} (${b.pageCount} sayfa)</span>
+                </label>`
+              )
+              .join('');
+          } else {
+            extraWrap.style.display = 'none';
+            extraList.innerHTML = '';
+          }
+        }
       }
     } catch (e) {
       container.innerHTML = `<div style="font-size:12px; color:var(--danger);">Kitaplık yüklenemedi: ${escHtml(e.message)}</div>`;
@@ -543,10 +563,11 @@
       btn.addEventListener('click', () => {
         const target = btn.dataset.subtab;
         $$('[data-subtab]').forEach((b) => b.classList.toggle('active', b === btn));
-        ['mode-ai', 'mode-book', 'mode-photo', 'mode-manual'].forEach((id) =>
+        ['mode-ai', 'mode-notebooklm', 'mode-book', 'mode-photo', 'mode-manual'].forEach((id) =>
           $('#' + id).classList.toggle('active', id === target)
         );
         if (target === 'mode-book') renderBookLibrary();
+        if (target === 'mode-notebooklm') refreshNotebookLmPrompt();
       })
     );
 
@@ -801,14 +822,40 @@
       const optionCount = parseInt($('#book-q-options').value, 10) || 4;
       const difficulty = $('#book-q-difficulty').value;
       const focusTopic = $('#book-focus-topic').value.trim();
+      const lgsTactics = $('#book-lgs-tactics') ? $('#book-lgs-tactics').checked : true;
       const includeAnswers = $('#book-include-answers').checked;
       const replace = $('#book-append-mode').value === 'replace';
 
-      showLoading('Ders kitabından sorular hazırlanıyor...', `${selectedBookFull.title} • Sayfa ${startPage}-${endPage}`);
+      showLoading('Ders kitabı ve yardımcı kaynaklar taranıyor...', `${selectedBookFull.title} • Sayfa ${startPage}-${endPage}`);
       try {
         const range = await Books.extractRangeContent(selectedBookFull, startPage, endPage, (m) => {
           $('#loading-desc').textContent = m;
         });
+
+        // Gather matching excerpts from selected supplementary PDFs (yardımcı kaynaklar)
+        let extraSourcesText = '';
+        const checkedExtraIds = $$('.book-extra-cb:checked').map((cb) => cb.value);
+        if (checkedExtraIds.length) {
+          const searchTerm = focusTopic || $('#book-search-input')?.value?.trim() || '';
+          const extraChunks = [];
+          for (const exId of checkedExtraIds) {
+            const exBook = await Books.getBook(exId);
+            if (!exBook) continue;
+            let exText = '';
+            if (searchTerm && exBook.hasTextLayer) {
+              const hits = Books.searchInBook(exBook, searchTerm).slice(0, 3);
+              for (const h of hits) {
+                const pg = (exBook.pages || []).find((p) => p.page === h.page);
+                if (pg?.text) exText += `[${exBook.title} - S.${h.page}]\n${pg.text.slice(0, 1500)}\n`;
+              }
+            }
+            if (!exText && exBook.pages && exBook.pages.length) {
+              exText = exBook.pages.slice(0, 3).map((p) => `[${exBook.title} - S.${p.page}]\n${(p.text || '').slice(0, 1200)}`).join('\n');
+            }
+            if (exText.trim()) extraChunks.push(exText.trim());
+          }
+          extraSourcesText = extraChunks.join('\n\n');
+        }
 
         const { questions: list, provider } = await AI.generateQuestionsFromTextbook({
           bookTitle: selectedBookFull.title,
@@ -817,6 +864,8 @@
           startPage: range.startPage,
           endPage: range.endPage,
           textContent: range.text,
+          extraSourcesText,
+          lgsTactics,
           pageImages: range.images,
           optionCount,
           difficulty,
@@ -851,6 +900,137 @@
         hideLoading();
       }
     });
+
+    // ---------- 1N: Google NotebookLM LGS Bridge ----------
+    function getNotebookLmPromptText() {
+      return AI.buildNotebookLmPrompt({
+        subject: $('#nlm-subject')?.value?.trim() || 'Türkçe',
+        level: $('#nlm-level')?.value || '8. Sınıf (LGS)',
+        topic: $('#nlm-topic')?.value?.trim() || '',
+        count: Math.max(1, Math.min(25, parseInt($('#nlm-count')?.value, 10) || 8)),
+        optionCount: parseInt($('#nlm-options')?.value, 10) || 4,
+        tactics: {
+          meb: $('#nlm-tac-meb')?.checked !== false,
+          premise: $('#nlm-tac-premise')?.checked !== false,
+          multi: $('#nlm-tac-multi')?.checked !== false,
+          notes: $('#nlm-tac-notes')?.checked !== false
+        }
+      });
+    }
+
+    function refreshNotebookLmPrompt() {
+      const pre = $('#nlm-prompt-preview');
+      if (pre) pre.textContent = getNotebookLmPromptText();
+    }
+
+    const savedNlmUrl = localStorage.getItem('arslanoglu_nlm_url') || '';
+    if ($('#nlm-notebook-url') && savedNlmUrl) {
+      $('#nlm-notebook-url').value = savedNlmUrl;
+    }
+    ['#nlm-subject', '#nlm-level', '#nlm-topic', '#nlm-count', '#nlm-options', '#nlm-tac-meb', '#nlm-tac-premise', '#nlm-tac-multi', '#nlm-tac-notes'].forEach((sel) => {
+      const el = $(sel);
+      if (el) {
+        el.addEventListener('input', refreshNotebookLmPrompt);
+        el.addEventListener('change', refreshNotebookLmPrompt);
+      }
+    });
+    if ($('#nlm-notebook-url')) {
+      $('#nlm-notebook-url').addEventListener('change', (e) => {
+        localStorage.setItem('arslanoglu_nlm_url', e.target.value.trim());
+      });
+    }
+    refreshNotebookLmPrompt();
+
+    async function copyTextToClipboard(text) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        try {
+          await navigator.clipboard.writeText(text);
+          return true;
+        } catch (_) {}
+      }
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    }
+
+    if ($('#btn-nlm-copy-only')) {
+      $('#btn-nlm-copy-only').addEventListener('click', async () => {
+        const promptText = getNotebookLmPromptText();
+        refreshNotebookLmPrompt();
+        await copyTextToClipboard(promptText);
+        showToast('✅ LGS NotebookLM komutu panoya kopyalandı! Defterinize yapıştırabilirsiniz.');
+      });
+    }
+
+    if ($('#btn-nlm-copy-open')) {
+      $('#btn-nlm-copy-open').addEventListener('click', async () => {
+        const promptText = getNotebookLmPromptText();
+        refreshNotebookLmPrompt();
+        await copyTextToClipboard(promptText);
+        const customUrl = ($('#nlm-notebook-url')?.value || '').trim();
+        if (customUrl) localStorage.setItem('arslanoglu_nlm_url', customUrl);
+        const targetUrl = /^https:\/\/notebooklm\.google\.com\//i.test(customUrl)
+          ? customUrl
+          : 'https://notebooklm.google.com/';
+        window.open(targetUrl, '_blank', 'noopener,noreferrer');
+        showToast('✅ LGS komutu kopyalandı & NotebookLM açıldı! Yapıştırıp gelen soruları buraya aktarın.');
+      });
+    }
+
+    if ($('#btn-nlm-parse')) {
+      $('#btn-nlm-parse').addEventListener('click', async () => {
+        const raw = ($('#nlm-paste-input')?.value || '').trim();
+        if (!raw) {
+          showToast('Önce NotebookLM cevabını metin kutusuna yapıştırın.');
+          return;
+        }
+        const optionCount = parseInt($('#nlm-options')?.value, 10) || 4;
+        const replace = ($('#nlm-append-mode')?.value || 'replace') === 'replace';
+        const subject = ($('#nlm-subject')?.value || '').trim();
+        const level = $('#nlm-level')?.value || '8. Sınıf (LGS)';
+        const topic = ($('#nlm-topic')?.value || '').trim();
+
+        const parsed = AI.parseNotebookLmOutput(raw, optionCount);
+        if (!parsed.length) {
+          alert('Yapıştırılan metinden çoktan seçmeli soru ayrıştırılamadı. NotebookLM\'ye yukarıdaki hazır komutu verdiğinizden emin olun.');
+          return;
+        }
+
+        showLoading('NotebookLM soruları ARSLANOĞLU A4 taslağına işleniyor...', `${parsed.length} soru ayıklandı, atıf numaraları temizlendi`);
+        try {
+          if (replace) Store.clearQuestions();
+          Store.updateMeta({
+            subject: subject || Store.getState().meta.subject,
+            level,
+            optionCount,
+            compactLevel: 0,
+            balanceLastPage: true,
+            includeSolutions: parsed.some((q) => q.solution || q.conceptNote),
+            title: topic ? `${subject} — ${topic}` : `${subject} LGS Çalışma Kağıdı`
+          });
+          Store.addQuestions(parsed);
+          $('#nlm-paste-input').value = '';
+
+          const qaRep = await QA.runFullVerificationLoop({
+            allowAiRepair: false,
+            onProgress: (m) => { $('#loading-desc').textContent = m; }
+          });
+          lastQaReport = qaRep;
+          renderStatusAndBadges();
+          showToast(`✅ NotebookLM'den ${parsed.length} soru ARSLANOĞLU A4 taslağına aktarıldı!`);
+          switchTab('tab-preview');
+          renderQaPanels(qaRep);
+        } finally {
+          hideLoading();
+        }
+      });
+    }
 
     // ---------- 1C: Multi-Question Photo / Test PDF Bulk Extraction ----------
     async function handleIncomingPhotoFiles(files) {

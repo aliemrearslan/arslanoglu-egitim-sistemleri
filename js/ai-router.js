@@ -664,6 +664,8 @@ Yalnızca şu JSON şemasında yanıt ver:
     startPage,
     endPage,
     textContent,
+    extraSourcesText = '',
+    lgsTactics = true,
     pageImages = [],
     optionCount = 4,
     difficulty = 'Orta',
@@ -678,25 +680,37 @@ Yalnızca şu JSON şemasında yanıt ver:
       : '{"A": "...", "B": "...", "C": "...", "D": "..."}';
 
     const finalText = String(textContent || '').trim();
+    const extraClean = String(extraSourcesText || '').trim();
     const imagesToSend = pageImages || [];
 
-    const buildPrompt = (sourceText) => `Sen Türkiye MEB müfredatına hakim uzman bir öğretmen ve soru bankası yazarısın.
-Aşağıda "${bookTitle}" adlı ders kitabının ${startPage}-${endPage}. sayfalarından alınan içerik verilmiştir.
+    const lgsBlock = lgsTactics
+      ? `LGS YENİ NESİL SORU TAKTİKLERİ (MUTLAKA UYGULA):
+- Soruları salt ezber yerine MEB LGS örnek soru üslubuyla (günlük hayat senaryosu, deney/gözlem, kısa bilgi kutusu, neden-sonuç ve çıkarım) kurgula.
+- Soruların önemli bir kısmında I-II-III / 1-2-3-4 numaralı öncüller, Doğru (D) / Yanlış (Y) puanlama veya karşılaştırma tabloları kullan.
+- Çeldirici şıklar öğrencilerin sık yaptığı kavram yanılgılarına dayansın; şık uzunlukları birbirine dengeli olsun ve tek bir tartışmasız doğru cevap bulunsun.
+- Kitap ve yardımcı kaynaklardaki kazanımları sentezleyerek özgün sorular yaz.`
+      : '';
 
-Yalnızca bu ders kitabı içeriğine ve kazanımlarına dayanarak TAM ${count} adet özgün, öğretici çoktan seçmeli Türkçe soru hazırla:
+    const buildPrompt = (sourceText) => `Sen Türkiye MEB müfredatına ve LGS yeni nesil soru taktiklerine tam hakim uzman bir öğretmen ve soru bankası yazarısın.
+Aşağıda "${bookTitle}" adlı ders kitabının ${startPage}-${endPage}. sayfalarından alınan içerik${extraClean ? ' ve seçilen yardımcı kaynaklardan ilgili bölümler' : ''} verilmiştir.
+
+Yalnızca bu kaynak içeriğine ve kazanımlarına dayanarak TAM ${count} adet özgün, öğretici çoktan seçmeli Türkçe soru hazırla:
 - Ders: ${subject || 'Kitap Dersi'}
-- Sınıf / Seviye: ${level || 'Genel'}
+- Sınıf / Seviye: ${level || '8. Sınıf (LGS)'}
 - Zorluk: ${difficulty}
 - Şık Sayısı: ${optionCount} (${optKeys})
 ${focusTopic ? `- Özellikle Odaklanılacak Alt Konu: ${focusTopic}` : ''}
 
+${lgsBlock}
+
 Kurallar:
-1. Sorular doğrudan kitap metnindeki kavramlar, örnekler, tanımlar ve bilgilerden çıkarılmalıdır; metin dışı uydurma bilgi olmasın.
+1. Sorular doğrudan kaynak metinlerdeki kavramlar, örnekler, tanımlar ve bilgilerden çıkarılmalıdır; kaynak dışı uydurma bilgi olmasın.
 2. Doğru cevapları şıklara (${optKeys}) dengeli dağıt.
 3. Gerekli alıntı/öncülleri "passage", asıl soru cümlesini "stem" alanına koy. Şıkların başına tekrar "A)" yazma.
 4. ${includeAnswers ? 'Her soru için kesin doğru şıkkı ("answer"), konu başlığını ("topicTag"), kitaptaki bilgiyi öğrenciye ders notu gibi özetleyen "conceptNote" alanını ve adım adım "solution" çözümünü doldur.' : '"answer", "topicTag", "conceptNote" ve "solution" alanlarını boş "" bırak.'}
 
-${sourceText ? `DERS KİTABI İÇERİĞİ (Sayfa ${startPage}-${endPage}):\n"""\n${sourceText.slice(0, 15000)}\n"""` : 'Ders kitabı sayfaları ekli görsellerdedir; görsellerdeki metin ve bilgilerden soruları oluştur.'}
+${sourceText ? `ANA DERS KİTABI İÇERİĞİ (Sayfa ${startPage}-${endPage}):\n"""\n${sourceText.slice(0, 12000)}\n"""` : 'Ders kitabı sayfaları ekli görsellerdedir; görsellerdeki metin ve bilgilerden soruları oluştur.'}
+${extraClean ? `\nYARDIMCI KAYNAK İÇERİKLERİ:\n"""\n${extraClean.slice(0, 6000)}\n"""` : ''}
 
 Yalnızca şu JSON formatında yanıt ver:
 {
@@ -1645,6 +1659,172 @@ Yalnızca şu JSON formatında yanıt ver:
     return lastProviderUsed;
   }
 
+  // ---------- Google NotebookLM LGS Prompt Builder & Citation-Clean Parser ----------
+  function buildNotebookLmPrompt({
+    subject = 'Türkçe',
+    level = '8. Sınıf (LGS)',
+    topic = '',
+    count = 8,
+    optionCount = 4,
+    tactics = {}
+  }) {
+    const optKeys = optionCount === 5 ? 'A, B, C, D, E' : 'A, B, C, D';
+    const tacLines = [];
+    if (tactics.meb !== false) {
+      tacLines.push('- MEB LGS örnek soru üslubunda (günlük hayat bağlamı, deney/gözlem, kısa bilgi kutusu, yorum ve çıkarım odaklı) yeni nesil sorular kurgula; salt ezber sorma.');
+    }
+    if (tactics.premise !== false) {
+      tacLines.push('- Soruların en az yarısında I-II-III / 1-2-3-4 numaralı öncüller, Doğru (D)/Yanlış (Y) puanlama veya mantık-muhakeme kurgusu kullan.');
+    }
+    if (tactics.multi !== false) {
+      tacLines.push('- Bu deftere yüklediğim TÜM ders kitabı ve yardımcı kaynak PDF\'lerini birlikte tara; bilgileri sentezleyerek öğrencilerin sık yaptığı kavram yanılgılarından güçlü çeldiriciler oluştur.');
+    }
+    if (tactics.notes !== false) {
+      tacLines.push('- Her sorunun altına öğrenciye konuyu öğreten kısa bir DERS_NOTU (2-3 cümle) ve tüm şıkları açıklayan adım adım ÇÖZÜM ekle.');
+    }
+
+    return `Bu deftere yüklediğim ders kitabı ve yardımcı kaynakları birlikte tarayarak, aşağıdaki özelliklerde TAM ${count} adet özgün Türkçe çoktan seçmeli soru hazırla:
+
+- Ders: ${subject || 'Genel'}
+- Sınıf / Sınav Seviyesi: ${level || '8. Sınıf (LGS)'}
+- Konu / Kazanım: ${topic || 'Yüklenen kaynaklardaki temel kazanımlar'}
+- Şık Sayısı: ${optionCount} (${optKeys})
+
+LGS SORU TAKTİKLERİ VE KALİTE KURALLARI:
+${tacLines.join('\n')}
+- Yalnızca saf, doğru Türkçe kullan (asla İngilizce terim karıştırma).
+- Doğru cevapları şıklara (${optKeys}) dengeli dağıt ve her sorunun yalnızca TEK bir tartışmasız doğru cevabı olsun.
+- Çıktıyı ARSLANOĞLU Eğitim Sistemleri uygulamasına doğrudan aktaracağım için AŞAĞIDAKİ ŞABLONU AYNEN KULLAN (başka giriş/kapanış yazısı yazma):
+
+===SORU 1===
+PARAGRAF: (Varsa üst bilgi metni, senaryo, I-II-III / 1-4 maddeler; yoksa YOK yaz)
+KÖK: (En alttaki koyu soru cümlesi)
+A: (A şıkkı metni)
+B: (B şıkkı metni)
+C: (C şıkkı metni)
+D: (D şıkkı metni)${optionCount === 5 ? '\nE: (E şıkkı metni)' : ''}
+KONU: (Kısa konu/kazanım başlığı)
+DERS_NOTU: (Öğrenciye bu sorudaki temel kavramı öğreten 2-3 cümlelik özet ders notu)
+ÇÖZÜM: (Doğru şıkkın gerekçesi ve diğer önemli şıkların elenme nedeni. Son cümle: "Doğru cevap X seçeneğidir.")
+CEVAP: (Yalnızca tek harf: A, B, C, D${optionCount === 5 ? ' veya E' : ''})
+
+(Tüm ${count} soruyu ===SORU 1=== ... ===SORU ${count}=== biçiminde eksiksiz sırala.)`;
+  }
+
+  function stripNotebookLmArtifacts(text) {
+    return String(text || '')
+      .replace(/\r/g, '')
+      // Remove NotebookLM inline numeric citations like [1], [2, 3], [1-3]
+      .replace(/\s*\[\s*\d+(?:\s*[-–,]\s*\d+)*\s*\]/g, '')
+      // Remove markdown bold/italic wrappers around labels while preserving text
+      .replace(/\*\*([^*]+)\*\*/g, '$1')
+      .replace(/__([^_]+)__/g, '$1')
+      .trim();
+  }
+
+  function parseNotebookLmOutput(rawText, optionCount = 4) {
+    const cleaned = stripNotebookLmArtifacts(rawText);
+    if (!cleaned) return [];
+
+    // 1) Primary: ===SORU=== structured blocks (supports KONU, DERS_NOTU, ÇÖZÜM, CEVAP!)
+    if (/===\s*SORU/i.test(cleaned)) {
+      const blocks = cleaned.split(/===\s*SORU[^=\n]*===/i).map((b) => b.trim()).filter(Boolean);
+      const headerStop =
+        '(?:MET[Iİ]N|PARAGRAF|K[OÖ]K|SORU_K[OÖ]K[UÜ]|A|B|C|D|E|KONU|KAZANIM|DERS_NOTU|KONU_NOTU|[CÇ][OÖ]Z[UÜ]M|A[CÇ]IKLAMA|CEVAP|DO[GĞ]RU_CEVAP)';
+      const out = [];
+      for (const blk of blocks) {
+        const readField = (pattern) => {
+          const re = new RegExp(
+            `(?:^|\\n)\\s*(?:${pattern})\\s*:\\s*([\\s\\S]*?)(?=\\n\\s*${headerStop}\\s*:|$)`,
+            'i'
+          );
+          const m = blk.match(re);
+          return m ? m[1].trim() : '';
+        };
+        let passage = readField('PARAGRAF|MET[Iİ]N').replace(/^YOK$/i, '').trim();
+        let stem = readField('K[OÖ]K|SORU_K[OÖ]K[UÜ]').replace(/^YOK$/i, '').trim();
+        if (!stem && passage) {
+          const lines = passage.split('\n').map((l) => l.trim()).filter(Boolean);
+          if (lines.length >= 2) {
+            stem = lines.pop();
+            passage = lines.join('\n');
+          } else {
+            stem = passage;
+            passage = '';
+          }
+        }
+        const options = {
+          A: readField('A').replace(/^A\s*[).]\s*/i, '').trim(),
+          B: readField('B').replace(/^B\s*[).]\s*/i, '').trim(),
+          C: readField('C').replace(/^C\s*[).]\s*/i, '').trim(),
+          D: readField('D').replace(/^D\s*[).]\s*/i, '').trim()
+        };
+        const optE = readField('E').replace(/^E\s*[).]\s*/i, '').trim();
+        if (optE && !/^YOK$/i.test(optE)) options.E = optE;
+
+        const topicTag = readField('KONU|KAZANIM').replace(/^YOK$/i, '').trim();
+        const conceptNote = readField('DERS_NOTU|KONU_NOTU').replace(/^YOK$/i, '').trim();
+        const solution = readField('[CÇ][OÖ]Z[UÜ]M|A[CÇ]IKLAMA').replace(/^YOK$/i, '').trim();
+        let answer = readField('CEVAP|DO[GĞ]RU_CEVAP').toUpperCase().replace(/[^A-E]/g, '').slice(0, 1);
+        if (!answer && solution) {
+          const cm = solution.match(/(?:doğru\s+(?:cevap|seçenek|şık)|cevap)\s*[:'"(\s]*([A-E])(?:\s*[)'":.,]|\s+(?:seçeneği|şıkkı|olmalıdır))/i);
+          if (cm) answer = cm[1].toUpperCase();
+        }
+
+        const filledOpts = ['A', 'B', 'C', 'D', 'E'].filter((k) => options[k]).length;
+        if ((stem || passage) && filledOpts >= 2) {
+          out.push({ passage, stem, options, answer, topicTag, conceptNote, solution });
+        }
+      }
+      if (out.length) return out;
+    }
+
+    // 2) Freeform numbered NotebookLM / Gemini / ChatGPT output
+    // Extract optional trailing Answer Key section ("Cevap Anahtarı: 1-A 2-B ...")
+    let bodyText = cleaned;
+    const trailingAnswers = {};
+    const akSplit = cleaned.match(/\n\s*(?:#+\s*)?CEVAP\s+ANAHTARI[\s:]*\n([\s\S]+)$/i);
+    if (akSplit) {
+      bodyText = cleaned.slice(0, akSplit.index).trim();
+      for (const m of akSplit[1].toUpperCase().matchAll(/(\d{1,3})\s*[-.):\s]\s*([A-E])\b/g)) {
+        trailingAnswers[parseInt(m[1], 10)] = m[2];
+      }
+    }
+
+    // Parse inline answers/solutions attached right below D)/E) before calling parseTurkishMcqText
+    const rawBlocks = bodyText.split(/(?=(?:^|\n)\s*(?:Soru\s*)?\d{1,2}\s*[.):-]\s+)/i).map((b) => b.trim()).filter(Boolean);
+    const parsedFree = [];
+    for (const blk of rawBlocks) {
+      // Split off inline "Doğru Cevap: / Çözüm: / Ders Notu:" lines that appear after options
+      const metaMatch = blk.match(/\n\s*(?:Doğru\s+Cevap|Cevap|Konu|Ders\s+Notu|Çözüm|Açıklama)\s*:/i);
+      const qPart = metaMatch ? blk.slice(0, metaMatch.index).trim() : blk;
+      const mPart = metaMatch ? blk.slice(metaMatch.index).trim() : '';
+
+      const qs = parseTurkishMcqText(qPart, optionCount);
+      if (!qs.length) continue;
+      const q = qs[0];
+      if (mPart) {
+        const ansM = mPart.match(/(?:Doğru\s+Cevap|Cevap)\s*:\s*\(?([A-E])\)?/i);
+        const topicM = mPart.match(/(?:Konu|Kazanım)\s*:\s*([^\n]+)/i);
+        const noteM = mPart.match(/(?:Ders\s+Notu|Konu\s+Notu|Özet)\s*:\s*([\s\S]*?)(?=\n\s*(?:Çözüm|Açıklama|Doğru\s+Cevap|Cevap)\s*:|$)/i);
+        const solM = mPart.match(/(?:Çözüm|Açıklama)\s*:\s*([\s\S]*?)(?=\n\s*(?:Doğru\s+Cevap|Cevap|Konu|Ders\s+Notu)\s*:|$)/i);
+        if (ansM) q.answer = ansM[1].toUpperCase();
+        if (topicM) q.topicTag = topicM[1].trim();
+        if (noteM) q.conceptNote = noteM[1].trim();
+        if (solM) q.solution = solM[1].trim();
+      }
+      parsedFree.push(q);
+    }
+
+    const resultList = parsedFree.length ? parsedFree : parseTurkishMcqText(bodyText, optionCount);
+    resultList.forEach((q, idx) => {
+      if (!q.answer && trailingAnswers[idx + 1]) {
+        q.answer = trailingAnswers[idx + 1];
+      }
+    });
+    return resultList;
+  }
+
   return {
     compressImageFile,
     detectLocalOcr,
@@ -1654,6 +1834,8 @@ Yalnızca şu JSON formatında yanıt ver:
     testConnection,
     generateQuestions,
     generateQuestionsFromTextbook,
+    buildNotebookLmPrompt,
+    parseNotebookLmOutput,
     extractSingleQuestionFromCrop,
     extractBulkQuestionsFromPages,
     extractQuestionsFromImages,
