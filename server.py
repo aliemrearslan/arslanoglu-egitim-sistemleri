@@ -20,11 +20,14 @@ Yapay Zeka Zinciri (/api/ai):
   6. ARSLANOĞLU Cloudflare Worker AI Yedeği
 """
 
+import base64
 import http.server
 import json
 import os
+import platform
 import re
 import socketserver
+import subprocess
 import sys
 import threading
 import time
@@ -53,6 +56,111 @@ CLOUDFLARE_WORKER_URL = os.environ.get(
 OLLAMA_BASE_URL = os.environ.get("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 
 _GEMINI_MODEL_CACHE = {"models": None, "ts": 0}
+
+
+def get_books_dir():
+    """Return permanent user disk folder for saved textbook & supplementary PDFs."""
+    custom = os.environ.get("ARSLANOGLU_BOOKS_DIR", "").strip()
+    candidates = []
+    if custom:
+        candidates.append(custom)
+    candidates.append(os.path.join(os.path.expanduser("~"), "Documents", "ARSLANOGLU_Egitim_Kutuphanesi", "kitaplar"))
+    candidates.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), "data", "kitaplar"))
+    for path in candidates:
+        try:
+            os.makedirs(path, exist_ok=True)
+            return path
+        except Exception:
+            continue
+    raise RuntimeError("Kalıcı PDF klasörü oluşturulamadı.")
+
+
+def _safe_book_id(raw_id):
+    return re.sub(r"[^A-Za-z0-9_\-]", "", str(raw_id or ""))
+
+
+def list_disk_books():
+    bdir = get_books_dir()
+    books = []
+    for fname in os.listdir(bdir):
+        if not fname.endswith(".json"):
+            continue
+        fpath = os.path.join(bdir, fname)
+        try:
+            with open(fpath, "r", encoding="utf-8") as fh:
+                rec = json.load(fh)
+            books.append({
+                "id": rec.get("id"),
+                "title": rec.get("title"),
+                "subject": rec.get("subject", ""),
+                "level": rec.get("level", ""),
+                "fileName": rec.get("fileName", ""),
+                "fileSize": rec.get("fileSize", 0),
+                "pageCount": rec.get("pageCount", 0),
+                "addedAt": rec.get("addedAt", ""),
+                "addedAtTs": rec.get("addedAtTs", 0),
+                "hasTextLayer": bool(rec.get("hasTextLayer", False)),
+                "hasPdfFile": os.path.isfile(os.path.join(bdir, f"{_safe_book_id(rec.get('id'))}.pdf")),
+            })
+        except Exception:
+            continue
+    books.sort(key=lambda b: b.get("addedAtTs", 0), reverse=True)
+    return books, bdir
+
+
+def save_disk_book(payload):
+    bdir = get_books_dir()
+    book_id = _safe_book_id(payload.get("id")) or f"book_{int(time.time() * 1000)}"
+    pdf_b64 = payload.get("pdfBase64") or ""
+    if pdf_b64:
+        pdf_bytes = base64.b64decode(pdf_b64)
+        with open(os.path.join(bdir, f"{book_id}.pdf"), "wb") as pf:
+            pf.write(pdf_bytes)
+        file_size = len(pdf_bytes)
+    else:
+        file_size = int(payload.get("fileSize", 0))
+
+    meta_record = {
+        "id": book_id,
+        "title": str(payload.get("title") or "Ders Kitabı").strip(),
+        "subject": str(payload.get("subject") or "").strip(),
+        "level": str(payload.get("level") or "").strip(),
+        "fileName": str(payload.get("fileName") or f"{book_id}.pdf"),
+        "fileSize": file_size,
+        "pageCount": int(payload.get("pageCount", 0)),
+        "hasTextLayer": bool(payload.get("hasTextLayer", False)),
+        "addedAt": str(payload.get("addedAt") or time.strftime("%d.%m.%Y")),
+        "addedAtTs": int(payload.get("addedAtTs") or int(time.time() * 1000)),
+        "pagesText": payload.get("pagesText") or [],
+    }
+    with open(os.path.join(bdir, f"{book_id}.json"), "w", encoding="utf-8") as jf:
+        json.dump(meta_record, jf, ensure_ascii=False)
+    return meta_record, bdir
+
+
+def get_disk_book(book_id):
+    bid = _safe_book_id(book_id)
+    if not bid:
+        return None
+    fpath = os.path.join(get_books_dir(), f"{bid}.json")
+    if not os.path.isfile(fpath):
+        return None
+    with open(fpath, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
+def delete_disk_book(book_id):
+    bid = _safe_book_id(book_id)
+    if not bid:
+        return False
+    bdir = get_books_dir()
+    removed = False
+    for ext in (".json", ".pdf"):
+        p = os.path.join(bdir, bid + ext)
+        if os.path.isfile(p):
+            os.unlink(p)
+            removed = True
+    return removed
 
 
 def load_dotenv():
@@ -446,7 +554,7 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
     def end_headers(self):
         self.send_header("Cache-Control", "no-cache")
         self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
         super().end_headers()
 
@@ -470,6 +578,35 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
 
     def do_GET(self):
         path = urllib.parse.urlparse(self.path).path
+
+        if path == "/api/books":
+            try:
+                books, bdir = list_disk_books()
+                return self._send_json(200, {"ok": True, "storage": "disk", "storageDir": bdir, "books": books})
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
+
+        m_book_pdf = re.match(r"^/api/books/([A-Za-z0-9_\-]+)/pdf$", path)
+        if m_book_pdf:
+            bid = _safe_book_id(m_book_pdf.group(1))
+            pdf_path = os.path.join(get_books_dir(), f"{bid}.pdf")
+            if not os.path.isfile(pdf_path):
+                return self._send_json(404, {"ok": False, "error": "PDF dosyası bulunamadı."})
+            with open(pdf_path, "rb") as pf:
+                raw = pf.read()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+            return
+
+        m_book = re.match(r"^/api/books/([A-Za-z0-9_\-]+)$", path)
+        if m_book:
+            rec = get_disk_book(m_book.group(1))
+            if not rec:
+                return self._send_json(404, {"ok": False, "error": "Kitap bulunamadı."})
+            return self._send_json(200, {"ok": True, "book": rec})
 
         if path == "/api/ocr/status":
             if ocr_engine is None:
@@ -517,8 +654,38 @@ class AppHandler(http.server.SimpleHTTPRequestHandler):
 
         return super().do_GET()
 
+    def do_DELETE(self):
+        path = urllib.parse.urlparse(self.path).path
+        m_book = re.match(r"^/api/books/([A-Za-z0-9_\-]+)$", path)
+        if m_book:
+            ok = delete_disk_book(m_book.group(1))
+            return self._send_json(200, {"ok": ok})
+        return self._send_json(404, {"ok": False, "error": "Bilinmeyen uç nokta"})
+
     def do_POST(self):
         path = urllib.parse.urlparse(self.path).path
+
+        if path == "/api/books":
+            try:
+                body = self._read_json_body()
+                rec, bdir = save_disk_book(body)
+                return self._send_json(200, {"ok": True, "book": rec, "storageDir": bdir})
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": f"PDF diske kaydedilemedi: {e}"})
+
+        if path == "/api/books/open-folder":
+            try:
+                bdir = get_books_dir()
+                sys_name = platform.system()
+                if sys_name == "Darwin":
+                    subprocess.Popen(["open", bdir])
+                elif sys_name == "Windows":
+                    subprocess.Popen(["explorer", bdir])
+                else:
+                    subprocess.Popen(["xdg-open", bdir])
+                return self._send_json(200, {"ok": True, "storageDir": bdir})
+            except Exception as e:
+                return self._send_json(500, {"ok": False, "error": str(e)})
 
         if path in ("/api/ocr/extract-page", "/api/ocr/extract-crop"):
             if ocr_engine is None:

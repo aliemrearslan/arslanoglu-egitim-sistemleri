@@ -1,9 +1,28 @@
-// ARSLANOĞLU Eğitim Sistemleri — Ders Kitabı PDF Kütüphanesi (IndexedDB + PDF.js)
+// ARSLANOĞLU Eğitim Sistemleri — Kalıcı Ders Kitabı & Yardımcı Kaynak PDF Kütüphanesi
+// Masaüstü Modunda: Kalıcı Bilgisayar Diski (~/Documents/ARSLANOGLU_Egitim_Kutuphanesi/kitaplar)
+// Web / Mobil PWA Modunda: Tarayıcı Kalıcı IndexedDB
 // ARSLANOĞLU YAZILIM & BİLİŞİM SİSTEMLERİ
 
 window.ArslanogluBooks = (() => {
   const DB_NAME = 'ArslanogluTextbooksDB_v1';
   const STORE_NAME = 'books';
+  let diskStorageState = null; // null = unchecked, { available, storageDir }
+  let migratedIdbToDisk = false;
+
+  function isStaticRemote() {
+    const h = window.location.hostname || '';
+    return h.endsWith('github.io') || window.location.protocol === 'file:';
+  }
+
+  function arrayBufferToBase64(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const chunkSize = 0x8000;
+    const parts = [];
+    for (let i = 0; i < bytes.length; i += chunkSize) {
+      parts.push(String.fromCharCode.apply(null, bytes.subarray(i, i + chunkSize)));
+    }
+    return btoa(parts.join(''));
+  }
 
   function ensurePdfJs() {
     if (!window.pdfjsLib) {
@@ -13,6 +32,37 @@ window.ArslanogluBooks = (() => {
       window.pdfjsLib.GlobalWorkerOptions.workerSrc = './vendor/pdf.worker.min.js';
     }
     return window.pdfjsLib;
+  }
+
+  async function checkDiskStorage(force = false) {
+    if (!force && diskStorageState !== null) return diskStorageState;
+    if (isStaticRemote()) {
+      diskStorageState = { available: false, storage: 'indexeddb', storageDir: '' };
+      return diskStorageState;
+    }
+    try {
+      const res = await fetch('./api/books', { method: 'GET' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data && data.ok && data.storage === 'disk') {
+          diskStorageState = { available: true, storage: 'disk', storageDir: data.storageDir || '' };
+          return diskStorageState;
+        }
+      }
+    } catch (_) {}
+    diskStorageState = { available: false, storage: 'indexeddb', storageDir: '' };
+    return diskStorageState;
+  }
+
+  async function getStorageInfo() {
+    return checkDiskStorage();
+  }
+
+  async function openStorageFolder() {
+    const info = await checkDiskStorage();
+    if (!info.available) return false;
+    const res = await fetch('./api/books/open-folder', { method: 'POST' });
+    return res.ok;
   }
 
   function openDb() {
@@ -29,31 +79,108 @@ window.ArslanogluBooks = (() => {
     });
   }
 
+  async function listIdbBooksRaw() {
+    try {
+      const db = await openDb();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).getAll();
+        req.onsuccess = () => resolve(req.result || []);
+        req.onerror = () => reject(req.error);
+      });
+    } catch (_) {
+      return [];
+    }
+  }
+
+  async function migrateIdbBooksToDiskOnce(existingDiskIds) {
+    if (migratedIdbToDisk) return;
+    migratedIdbToDisk = true;
+    const idbAll = await listIdbBooksRaw();
+    for (const rec of idbAll) {
+      if (!rec?.id || existingDiskIds.has(rec.id)) continue;
+      try {
+        await fetch('./api/books', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            id: rec.id,
+            title: rec.title,
+            subject: rec.subject || '',
+            level: rec.level || '',
+            fileName: rec.fileName || `${rec.id}.pdf`,
+            fileSize: rec.fileSize || 0,
+            pageCount: rec.pageCount || 0,
+            hasTextLayer: Boolean(rec.hasTextLayer),
+            addedAt: rec.addedAt || '',
+            addedAtTs: rec.addedAtTs || Date.now(),
+            pagesText: rec.pagesText || [],
+            pdfBase64: rec.pdfData ? arrayBufferToBase64(rec.pdfData) : ''
+          })
+        });
+      } catch (_) {}
+    }
+  }
+
   async function listBooks() {
-    const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readonly');
-      const req = tx.objectStore(STORE_NAME).getAll();
-      req.onsuccess = () => {
-        const items = (req.result || []).map((b) => ({
-          id: b.id,
-          title: b.title,
-          subject: b.subject,
-          level: b.level,
-          fileName: b.fileName,
-          fileSize: b.fileSize,
-          pageCount: b.pageCount,
-          addedAt: b.addedAt,
-          hasTextLayer: b.hasTextLayer
-        }));
-        items.sort((a, b) => (b.addedAtTs || 0) - (a.addedAtTs || 0));
-        resolve(items);
-      };
-      req.onerror = () => reject(req.error);
-    });
+    const disk = await checkDiskStorage();
+    if (disk.available) {
+      const res = await fetch('./api/books', { method: 'GET' });
+      if (res.ok) {
+        const data = await res.json();
+        let list = Array.isArray(data.books) ? data.books : [];
+        if (!migratedIdbToDisk) {
+          const existingIds = new Set(list.map((b) => b.id));
+          await migrateIdbBooksToDiskOnce(existingIds);
+          const res2 = await fetch('./api/books', { method: 'GET' });
+          if (res2.ok) {
+            const d2 = await res2.json();
+            list = Array.isArray(d2.books) ? d2.books : list;
+          }
+        }
+        return list;
+      }
+    }
+
+    const raw = await listIdbBooksRaw();
+    const items = raw.map((b) => ({
+      id: b.id,
+      title: b.title,
+      subject: b.subject,
+      level: b.level,
+      fileName: b.fileName,
+      fileSize: b.fileSize,
+      pageCount: b.pageCount,
+      addedAt: b.addedAt,
+      addedAtTs: b.addedAtTs || 0,
+      hasTextLayer: b.hasTextLayer
+    }));
+    items.sort((a, b) => (b.addedAtTs || 0) - (a.addedAtTs || 0));
+    return items;
   }
 
   async function getBook(id) {
+    const disk = await checkDiskStorage();
+    if (disk.available) {
+      const res = await fetch(`./api/books/${encodeURIComponent(id)}`, { method: 'GET' });
+      if (res.ok) {
+        const data = await res.json();
+        if (data.ok && data.book) {
+          const book = data.book;
+          // Lazy-load raw PDF binary only when needed (e.g., scanned PDFs without text layer)
+          if (!book.hasTextLayer) {
+            try {
+              const pdfRes = await fetch(`./api/books/${encodeURIComponent(id)}/pdf`);
+              if (pdfRes.ok) {
+                book.pdfData = await pdfRes.arrayBuffer();
+              }
+            } catch (_) {}
+          }
+          return book;
+        }
+      }
+    }
+
     const db = await openDb();
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readonly');
@@ -64,13 +191,20 @@ window.ArslanogluBooks = (() => {
   }
 
   async function deleteBook(id) {
-    const db = await openDb();
-    return new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(id);
-      tx.oncomplete = () => resolve(true);
-      tx.onerror = () => reject(tx.error);
-    });
+    const disk = await checkDiskStorage();
+    if (disk.available) {
+      await fetch(`./api/books/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    }
+    try {
+      const db = await openDb();
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => reject(tx.error);
+      });
+    } catch (_) {}
+    return true;
   }
 
   function cleanPdfText(items) {
@@ -128,6 +262,35 @@ window.ArslanogluBooks = (() => {
       pdfData: pdfCopy
     };
 
+    const disk = await checkDiskStorage();
+    if (disk.available) {
+      if (onProgress) onProgress('PDF bilgisayar hafızasına kalıcı olarak kaydediliyor...');
+      const res = await fetch('./api/books', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: record.id,
+          title: record.title,
+          subject: record.subject,
+          level: record.level,
+          fileName: record.fileName,
+          fileSize: record.fileSize,
+          pageCount: record.pageCount,
+          hasTextLayer: record.hasTextLayer,
+          addedAt: record.addedAt,
+          addedAtTs: record.addedAtTs,
+          pagesText: record.pagesText,
+          pdfBase64: arrayBufferToBase64(pdfCopy)
+        })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || 'PDF kalıcı diske kaydedilemedi.');
+      }
+      return record;
+    }
+
+    // Fallback: Browser IndexedDB (GitHub Pages / mobile PWA)
     const db = await openDb();
     await new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_NAME, 'readwrite');
@@ -197,7 +360,7 @@ window.ArslanogluBooks = (() => {
   async function extractRangeContent(book, startPage, endPage, onProgress) {
     const s = Math.max(1, Math.min(book.pageCount, parseInt(startPage, 10) || 1));
     const e = Math.max(s, Math.min(book.pageCount, parseInt(endPage, 10) || s));
-    const cappedEnd = Math.min(e, s + 14); // max 15 pages per generation pass for crisp focus
+    const cappedEnd = Math.min(e, s + 14);
 
     let combined = '';
     const pageNums = [];
@@ -210,17 +373,25 @@ window.ArslanogluBooks = (() => {
     }
 
     combined = combined.trim();
-    // If scanned PDF (very little text), render up to 5 pages as JPEG images for Vision/OCR
-    if (combined.length < 120 && book.pdfData) {
-      const imgPages = pageNums.slice(0, 5);
-      const images = await renderPagesFromBuffer(book.pdfData, imgPages, 1.65, onProgress);
-      return { startPage: s, endPage: imgPages[imgPages.length - 1], text: combined, images, isScanned: true };
+    if (combined.length < 120) {
+      let pdfBuf = book.pdfData;
+      if (!pdfBuf) {
+        const disk = await checkDiskStorage();
+        if (disk.available) {
+          const pdfRes = await fetch(`./api/books/${encodeURIComponent(book.id)}/pdf`);
+          if (pdfRes.ok) pdfBuf = await pdfRes.arrayBuffer();
+        }
+      }
+      if (pdfBuf) {
+        const imgPages = pageNums.slice(0, 5);
+        const images = await renderPagesFromBuffer(pdfBuf, imgPages, 1.65, onProgress);
+        return { startPage: s, endPage: imgPages[imgPages.length - 1], text: combined, images, isScanned: true };
+      }
     }
 
     return { startPage: s, endPage: cappedEnd, text: combined.slice(0, 18000), images: [], isScanned: false };
   }
 
-  // Convert an uploaded multi-question test PDF file into images + text per page
   async function extractTestPdfPages(file, maxPages = 12, onProgress) {
     const pdfjs = ensurePdfJs();
     const buf = await file.arrayBuffer();
@@ -251,6 +422,8 @@ window.ArslanogluBooks = (() => {
   }
 
   return {
+    getStorageInfo,
+    openStorageFolder,
     listBooks,
     getBook,
     deleteBook,

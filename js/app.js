@@ -123,7 +123,32 @@
     const container = $('#book-library-list');
     if (!container) return;
     try {
+      const storageInfo = await Books.getStorageInfo();
+      const bannerText = $('#book-storage-text');
+      const openFolderBtn = $('#btn-book-open-folder');
+      const nlmOpenFolderBtn = $('#btn-nlm-open-folder');
+      if (bannerText) {
+        bannerText.textContent = storageInfo.available
+          ? `💾 Kalıcı Bilgisayar Hafızası Aktif — Tüm PDF'ler diske kaydedilir (${storageInfo.storageDir})`
+          : '💾 Tarayıcı Kalıcı Hafızası (IndexedDB) Aktif';
+      }
+      if (openFolderBtn) openFolderBtn.style.display = storageInfo.available ? 'inline-flex' : 'none';
+      if (nlmOpenFolderBtn) nlmOpenFolderBtn.style.display = storageInfo.available ? 'inline-flex' : 'none';
+
       const books = await Books.listBooks();
+
+      // Mirror saved PDFs right inside the NotebookLM tab so teachers see their permanent library there too!
+      const nlmPdfBox = $('#nlm-saved-pdfs');
+      if (nlmPdfBox) {
+        if (!books.length) {
+          nlmPdfBox.innerHTML = 'Henüz hafızada kayıtlı PDF yok. <strong>"➕ PDF Yükle &amp; Sakla"</strong> ile ders kitabınızı ekleyin; kalıcı olarak saklanır.';
+        } else {
+          nlmPdfBox.innerHTML = books
+            .map((b) => `<div>📘 <strong>${escHtml(b.title)}</strong> <span style="opacity:0.8;">(${b.pageCount} sayfa • ${(b.fileSize / (1024 * 1024)).toFixed(1)} MB)</span></div>`)
+            .join('');
+        }
+      }
+
       if (!books.length) {
         container.innerHTML = '<div style="font-size:12.5px; color:var(--text-muted); text-align:center; padding:6px 0;">Henüz hafızaya kaydedilmiş ders kitabı yok. Yukarıdan bir PDF yükleyebilirsiniz.</div>';
         $('#book-selected-panel').style.display = 'none';
@@ -567,7 +592,10 @@
           $('#' + id).classList.toggle('active', id === target)
         );
         if (target === 'mode-book') renderBookLibrary();
-        if (target === 'mode-notebooklm') refreshNotebookLmPrompt();
+        if (target === 'mode-notebooklm') {
+          refreshNotebookLmPrompt();
+          renderBookLibrary();
+        }
       })
     );
 
@@ -845,12 +873,15 @@
             if (searchTerm && exBook.hasTextLayer) {
               const hits = Books.searchInBook(exBook, searchTerm).slice(0, 3);
               for (const h of hits) {
-                const pg = (exBook.pages || []).find((p) => p.page === h.page);
-                if (pg?.text) exText += `[${exBook.title} - S.${h.page}]\n${pg.text.slice(0, 1500)}\n`;
+                const txt = (exBook.pagesText?.[h.page - 1] || '').trim();
+                if (txt) exText += `[${exBook.title} - S.${h.page}]\n${txt.slice(0, 1500)}\n`;
               }
             }
-            if (!exText && exBook.pages && exBook.pages.length) {
-              exText = exBook.pages.slice(0, 3).map((p) => `[${exBook.title} - S.${p.page}]\n${(p.text || '').slice(0, 1200)}`).join('\n');
+            if (!exText && Array.isArray(exBook.pagesText) && exBook.pagesText.length) {
+              exText = exBook.pagesText
+                .slice(0, 3)
+                .map((t, i) => `[${exBook.title} - S.${i + 1}]\n${(t || '').slice(0, 1200)}`)
+                .join('\n');
             }
             if (exText.trim()) extraChunks.push(exText.trim());
           }
@@ -957,6 +988,16 @@
       const ok = document.execCommand('copy');
       document.body.removeChild(ta);
       return ok;
+    }
+
+    if ($('#btn-book-open-folder')) {
+      $('#btn-book-open-folder').addEventListener('click', () => Books.openStorageFolder());
+    }
+    if ($('#btn-nlm-open-folder')) {
+      $('#btn-nlm-open-folder').addEventListener('click', () => Books.openStorageFolder());
+    }
+    if ($('#btn-nlm-add-pdf')) {
+      $('#btn-nlm-add-pdf').addEventListener('click', () => $('#input-book-pdf').click());
     }
 
     if ($('#btn-nlm-copy-only')) {
